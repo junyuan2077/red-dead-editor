@@ -11,19 +11,20 @@ Red Dead Editor is a single-page web application (SPA) paired with a FastAPI bac
    - Highlights issues with color-coded underlines and syncs active sidebar cards as you move the caret.
    - Supports one-click **Apply Fix**, **Apply All**, and **Dismiss** controls with undo support.
 
-2. **Rewrite (Interleaved Comparison & TTS)**
+2. **Rewrite (Interleaved Comparison & Memory Recall)**
    - Provides sentence-by-sentence rewrites with explanations of each improvement.
    - Displays an interleaved original vs. rewritten comparison view while keeping your underlying draft intact.
-   - Includes inline **Text-to-Speech** playback for rewritten sentences.
+   - Includes **Recall Mode** to practice writing rewritten sentences from memory line by line (`Enter` to grade, press `Enter` twice on an empty line to reveal), with word-level diff grading and a live accuracy/mistake tally in the sidebar.
 
 3. **Hone (Narrative Polish & Commentary)**
    - Transforms your passage into vivid, cohesive prose while preserving paragraph structure and chronological order.
    - Lists key stylistic upgrades (`improvements`) in the sidebar explaining how imagery, word choice, and rhythm were elevated.
    - Includes mode-aware **Copy Text** and read-only view indicators.
 
-4. **Text-to-Speech (Gemini TTS)**
+4. **Text-to-Speech (Gemini TTS, Waveform & A-B Shadowing)**
    - Synthesizes expressive old-world narration via **Gemini 3.8 Flash TTS** (`Leda` voice) with style steering.
-   - Uses bounded server-side LRU caching and client-side audio caching for instant replay.
+   - Includes an inline **waveform scrubber**, playback speed selector (`0.5x`–`1.5x`), and **A-B loop shadowing** shortcuts (`Space` play/pause, `A`/`B` set loop bounds, `X` clear loop).
+   - Caches generated audio across three tiers: browser IndexedDB (`rdo_audio_cache`), server in-memory LRU (`TTS_CACHE_MAX_ITEMS`), and persistent global SQLite storage (`tts_cache` in `data/rde.sqlite3`) so any sentence only hits the Gemini TTS API once.
 
 5. **Invite-Only Accounts & Cloud Persistence**
    - Supports invite-only username login backed by `HttpOnly` session cookies and SQLite cloud storage (`storage.py`).
@@ -110,11 +111,12 @@ Open your browser and navigate to `http://127.0.0.1:8000` to start writing.
 │   ├── assets/           # Custom fonts (.woff2/.woff) & WebP/PNG assets
 │   ├── index.html        # Main app entry structure
 │   ├── style.css         # Immersive Western stylesheets
-│   └── app.js            # Core UI state, editor & audio cache logic
+│   └── app.js            # Core UI state, editor, Recall grading, waveform & audio cache
 ├── scripts/              # Asset optimization & helper scripts
+├── tests/                # Unit tests (e.g., TTS SQLite persistence)
 ├── main.py               # FastAPI server, auth, rate limiting & API routes
 ├── gemini_bridge.py      # Google Gemini API connector (Evaluate/Rewrite/Hone/TTS)
-├── storage.py            # SQLite persistence for users, sessions & entries
+├── storage.py            # SQLite persistence for users, sessions, entries & TTS cache
 ├── manage_users.py       # CLI for managing invite-only user accounts
 ├── launch.py             # Launcher script for the application
 ├── requirements.txt      # Python dependencies

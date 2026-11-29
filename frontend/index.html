@@ -14,7 +14,7 @@
   <!-- Preload critical UI font (WOFF2) -->
   <link rel="preload" href="assets/red.woff2" as="font" type="font/woff2" crossorigin>
 
-  <link rel="stylesheet" href="style.css?v=20261126-waveform1">
+  <link rel="stylesheet" href="style.css?v=20261128-recall1">
 </head>
 <body class="auth-locked">
 
@@ -124,13 +124,29 @@
             <span class="count-value">0</span> chars
           </span>
         </div>
-        <button class="btn-copy-text" id="btn-copy-text" type="button" title="Copy current text to clipboard" aria-label="Copy text">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-          </svg>
-          <span class="copy-label">Copy</span>
-        </button>
+        <div class="journal-header-actions">
+          <button class="btn-header-action btn-recall-reset" id="btn-recall-reset" type="button" title="Clear graded lines and start Recall over from Sentence 1" aria-label="Reset recall session" hidden>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="1 4 1 10 7 10"/>
+              <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>
+            </svg>
+            <span class="recall-reset-label">Reset</span>
+          </button>
+          <button class="btn-header-action btn-recall-toggle" id="btn-recall-toggle" type="button" title="Write rewritten sentences from memory" aria-label="Toggle Recall mode" aria-pressed="false" hidden>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 20h9"/>
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+            </svg>
+            <span class="recall-label">Recall</span>
+          </button>
+          <button class="btn-copy-text" id="btn-copy-text" type="button" title="Copy current text to clipboard" aria-label="Copy text">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span class="copy-label">Copy</span>
+          </button>
+        </div>
       </div>
 
       <!-- The dual-layer editor container -->
@@ -273,6 +289,6 @@
   <div class="toast-container" id="toast-container"></div>
 
   <!-- App logic -->
-  <script src="app.js?v=20261126-waveform1" defer></script>
+  <script src="app.js?v=20261128-recall1" defer></script>
 </body>
 </html>

@@ -45,6 +45,9 @@ const AppState = {
   summary:               '',
   lastRestoredError:     null,
   inRewriteMode:         false,
+  inRecallMode:          false,
+  recallAttempts:        [],       // Array of {userText} aligned to rewriteSentences
+  recallDraft:           '',
   rewriteSentences:      [],
   rewriteOriginalText:   null,
   activeRewriteIndex:    null,
@@ -77,6 +80,7 @@ function initDOMReferences() {
   DOM.loadingOverlay   = document.getElementById('loading-overlay');
   DOM.journalContainer = document.querySelector('.journal-container');
   DOM.rewriteBanner    = document.getElementById('rewrite-banner');
+  DOM.rewriteBannerText = DOM.rewriteBanner?.querySelector('.rewrite-banner-text') || null;
   DOM.honeBanner       = document.getElementById('hone-banner');
 
   // Counts
@@ -84,11 +88,13 @@ function initDOMReferences() {
   DOM.charCount      = document.getElementById('char-count');
 
   // Buttons
-  DOM.btnEvaluate    = document.getElementById('btn-evaluate');
-  DOM.btnRewrite     = document.getElementById('btn-rewrite');
-  DOM.btnHone        = document.getElementById('btn-hone');
-  DOM.btnNewEntry    = document.getElementById('btn-new-entry');
-  DOM.btnCopyText    = document.getElementById('btn-copy-text');
+  DOM.btnEvaluate     = document.getElementById('btn-evaluate');
+  DOM.btnRewrite      = document.getElementById('btn-rewrite');
+  DOM.btnHone         = document.getElementById('btn-hone');
+  DOM.btnNewEntry     = document.getElementById('btn-new-entry');
+  DOM.btnCopyText     = document.getElementById('btn-copy-text');
+  DOM.btnRecallToggle = document.getElementById('btn-recall-toggle');
+  DOM.btnRecallReset  = document.getElementById('btn-recall-reset');
 
   // Sidebars
   DOM.historySidebar     = document.getElementById('history-sidebar');
@@ -151,7 +157,11 @@ function renderHighlights(text, errors, appliedFixes = []) {
   removeMobilePopover();
 
   if (AppState.inRewriteMode) {
-    renderInterleavedRewrite(text, errors, appliedFixes);
+    if (AppState.inRecallMode) {
+      renderRecallSheet();
+    } else {
+      renderInterleavedRewrite(text, errors, appliedFixes);
+    }
     return;
   }
 
@@ -450,6 +460,787 @@ function activateRewriteBlock(idx, focusRewritten = false) {
 }
 
 /* --------------------------------------------------------------------------
+   4.1 REWRITE MEMORY RECALL ENGINE & TEACHER GRADING
+   -------------------------------------------------------------------------- */
+
+const RECALL_CONTRACTIONS = {
+  "it's": [["it", "is"], ["it", "has"]],
+  "i'm": [["i", "am"]],
+  "you're": [["you", "are"]],
+  "we're": [["we", "are"]],
+  "they're": [["they", "are"]],
+  "he's": [["he", "is"], ["he", "has"]],
+  "she's": [["she", "is"], ["she", "has"]],
+  "that's": [["that", "is"], ["that", "has"]],
+  "there's": [["there", "is"], ["there", "has"]],
+  "what's": [["what", "is"], ["what", "has"]],
+  "who's": [["who", "is"], ["who", "has"]],
+  "let's": [["let", "us"]],
+  "don't": [["do", "not"]],
+  "doesn't": [["does", "not"]],
+  "didn't": [["did", "not"]],
+  "isn't": [["is", "not"]],
+  "aren't": [["are", "not"]],
+  "wasn't": [["was", "not"]],
+  "weren't": [["were", "not"]],
+  "haven't": [["have", "not"]],
+  "hasn't": [["has", "not"]],
+  "hadn't": [["had", "not"]],
+  "won't": [["will", "not"]],
+  "wouldn't": [["would", "not"]],
+  "can't": [["can", "not"], ["cannot"]],
+  "cannot": [["can", "not"]],
+  "couldn't": [["could", "not"]],
+  "shouldn't": [["should", "not"]],
+  "mustn't": [["must", "not"]],
+  "i've": [["i", "have"]],
+  "you've": [["you", "have"]],
+  "we've": [["we", "have"]],
+  "they've": [["they", "have"]],
+  "i'll": [["i", "will"]],
+  "you'll": [["you", "will"]],
+  "we'll": [["we", "will"]],
+  "they'll": [["they", "will"]],
+  "he'll": [["he", "will"]],
+  "she'll": [["she", "will"]],
+  "i'd": [["i", "would"], ["i", "had"]],
+  "you'd": [["you", "would"], ["you", "had"]],
+  "we'd": [["we", "would"], ["we", "had"]],
+  "they'd": [["they", "would"], ["they", "had"]],
+  "he'd": [["he", "would"], ["he", "had"]],
+  "she'd": [["she", "would"], ["she", "had"]],
+};
+
+let _recallEmptyEnterArmed = false;
+
+function normalizeRecallQuotes(str) {
+  return (str || '')
+    .replace(/[\u2018\u2019\u201B\u02BC`]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u201F]/g, '"')
+    .replace(/[\u2013\u2014\u2212]+/g, ' ')
+    .replace(/--+/g, ' ');
+}
+
+function tokenizeRecallWords(rawText) {
+  const normalized = normalizeRecallQuotes(rawText)
+    // Separate words joined directly by punctuation (e.g. "home,and") while keeping decimals like 3.5
+    .replace(/([A-Za-z0-9'])\s*([,;!?/()[\]{}"]+)\s*(?=[A-Za-z0-9'])/g, '$1$2 ')
+    .replace(/([A-Za-z])\.([A-Za-z])/g, '$1. $2');
+
+  const rawChunks = normalized.trim().split(/\s+/).filter(Boolean);
+  const tokens = [];
+
+  for (const chunk of rawChunks) {
+    const startedWithSingleQuote = chunk.startsWith("'");
+    let core = chunk.replace(/^[^A-Za-z0-9&\u00C0-\u024F]+/, '');
+    if (!startedWithSingleQuote && /[sS]'[^A-Za-z0-9\u00C0-\u024F]*$/.test(core)) {
+      core = core.replace(/([sS]')[^A-Za-z0-9\u00C0-\u024F]*$/, '$1');
+    } else {
+      core = core.replace(/[^A-Za-z0-9&\u00C0-\u024F]+$/, '');
+    }
+
+    if (!core || !/[A-Za-z0-9&\u00C0-\u024F]/.test(core)) {
+      continue;
+    }
+
+    tokens.push({
+      raw: chunk,
+      clean: core,
+      norm: core.toLowerCase(),
+    });
+  }
+
+  return tokens;
+}
+
+function reconcileHyphenCompounds(userTokens, targetTokens) {
+  // 1. Merge adjacent space-separated user tokens when target uses a hyphenated compound (e.g. "well paced" vs "well-paced")
+  const targetHyphenSet = new Set(
+    targetTokens.filter((t) => t.norm.includes('-')).map((t) => t.norm)
+  );
+  let uList = [...userTokens];
+  if (targetHyphenSet.size > 0 && uList.length > 1) {
+    const merged = [];
+    let i = 0;
+    while (i < uList.length) {
+      let matchedLen = 0;
+      for (let span = Math.min(4, uList.length - i); span >= 2; span--) {
+        const candidateNorm = uList.slice(i, i + span).map((tok) => tok.norm).join('-');
+        if (targetHyphenSet.has(candidateNorm)) {
+          matchedLen = span;
+          merged.push({
+            raw: uList.slice(i, i + span).map((tok) => tok.raw).join(' '),
+            clean: uList.slice(i, i + span).map((tok) => tok.clean).join(' '),
+            norm: candidateNorm,
+          });
+          break;
+        }
+      }
+      if (matchedLen > 0) {
+        i += matchedLen;
+      } else {
+        merged.push(uList[i]);
+        i++;
+      }
+    }
+    uList = merged;
+  }
+
+  // 2. Symmetrically merge adjacent space-separated target tokens if user typed a hyphenated compound (e.g. "desk-mate" vs "desk mate")
+  const userHyphenSet = new Set(
+    uList.filter((u) => u.norm.includes('-')).map((u) => u.norm)
+  );
+  let tList = [...targetTokens];
+  if (userHyphenSet.size > 0 && tList.length > 1) {
+    const mergedT = [];
+    let j = 0;
+    while (j < tList.length) {
+      let matchedLen = 0;
+      for (let span = Math.min(4, tList.length - j); span >= 2; span--) {
+        const candidateNorm = tList.slice(j, j + span).map((tok) => tok.norm).join('-');
+        if (userHyphenSet.has(candidateNorm)) {
+          matchedLen = span;
+          mergedT.push({
+            raw: tList.slice(j, j + span).map((tok) => tok.raw).join(' '),
+            clean: tList.slice(j, j + span).map((tok) => tok.clean).join(' '),
+            norm: candidateNorm,
+          });
+          break;
+        }
+      }
+      if (matchedLen > 0) {
+        j += matchedLen;
+      } else {
+        mergedT.push(tList[j]);
+        j++;
+      }
+    }
+    tList = mergedT;
+  }
+
+  return { uList, tList };
+}
+
+function charEditSimilarity(a, b) {
+  if (a === b) return 1;
+  const la = a.length;
+  const lb = b.length;
+  if (!la || !lb) return 0;
+
+  const prev = new Array(lb + 1);
+  const curr = new Array(lb + 1);
+  for (let j = 0; j <= lb; j++) prev[j] = j;
+
+  for (let i = 1; i <= la; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= lb; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(
+        prev[j] + 1,
+        curr[j - 1] + 1,
+        prev[j - 1] + cost
+      );
+    }
+    for (let j = 0; j <= lb; j++) prev[j] = curr[j];
+  }
+
+  const dist = prev[lb];
+  const baseSim = 1 - dist / Math.max(la, lb);
+  const firstBonus = a[0] === b[0] ? 0.05 : 0;
+  return Math.min(1, Math.max(0, baseSim + firstBonus));
+}
+
+function isContractionExpansionPair(contractionNorm, partsNorms) {
+  const expansions = RECALL_CONTRACTIONS[contractionNorm];
+  if (!expansions) return false;
+  return expansions.some(
+    (exp) => exp.length === partsNorms.length && exp.every((w, idx) => w === partsNorms[idx])
+  );
+}
+
+function coalesceContractionOps(ops) {
+  const out = [];
+  let i = 0;
+  while (i < ops.length) {
+    const a = ops[i];
+    const b = ops[i + 1];
+    if (a && b) {
+      // User typed 2 expanded words ("It is") for 1 target contraction ("It's")
+      if (a.type === 'sub' && b.type === 'extra' && isContractionExpansionPair(a.expectedNorm, [a.userNorm, b.userNorm])) {
+        out.push({
+          type: 'sub',
+          user: `${a.userClean} ${b.userClean}`,
+          expected: a.expected,
+          userNorm: `${a.userNorm} ${b.userNorm}`,
+          expectedNorm: a.expectedNorm,
+        });
+        i += 2;
+        continue;
+      }
+      if (a.type === 'extra' && b.type === 'sub' && isContractionExpansionPair(b.expectedNorm, [a.userNorm, b.userNorm])) {
+        out.push({
+          type: 'sub',
+          user: `${a.userClean} ${b.userClean}`,
+          expected: b.expected,
+          userNorm: `${a.userNorm} ${b.userNorm}`,
+          expectedNorm: b.expectedNorm,
+        });
+        i += 2;
+        continue;
+      }
+      // User typed 1 contraction ("It's") for 2 expanded target words ("It is")
+      if (a.type === 'sub' && b.type === 'missing' && isContractionExpansionPair(a.userNorm, [a.expectedNorm, b.expectedNorm])) {
+        out.push({
+          type: 'sub',
+          user: a.userClean,
+          expected: `${a.expected} ${b.expected}`,
+          userNorm: a.userNorm,
+          expectedNorm: `${a.expectedNorm} ${b.expectedNorm}`,
+        });
+        i += 2;
+        continue;
+      }
+      if (a.type === 'missing' && b.type === 'sub' && isContractionExpansionPair(b.userNorm, [a.expectedNorm, b.expectedNorm])) {
+        out.push({
+          type: 'sub',
+          user: b.userClean,
+          expected: `${a.expected} ${b.expected}`,
+          userNorm: b.userNorm,
+          expectedNorm: `${a.expectedNorm} ${b.expectedNorm}`,
+        });
+        i += 2;
+        continue;
+      }
+    }
+    out.push(a);
+    i++;
+  }
+  return out;
+}
+
+/**
+ * Grade a single user recall attempt against a target rewritten sentence.
+ */
+function gradeRecallAttempt(userText, targetSentence) {
+  const rawTargetTokens = tokenizeRecallWords(targetSentence || '');
+  const rawUserTokens = tokenizeRecallWords(userText || '');
+  const targetCleanSentence = (targetSentence || '').trim();
+
+  if (rawUserTokens.length === 0) {
+    return {
+      skipped: true,
+      perfect: rawTargetTokens.length === 0,
+      ops: [],
+      targetCleanText: targetCleanSentence,
+      targetCount: rawTargetTokens.length,
+      okCount: 0,
+      extraCount: 0,
+      mistakes: rawTargetTokens.length > 0
+        ? [{ kind: 'skipped', user: '', expected: targetCleanSentence }]
+        : [],
+    };
+  }
+
+  const { uList, tList } = reconcileHyphenCompounds(rawUserTokens, rawTargetTokens);
+  const m = uList.length;
+  const n = tList.length;
+
+  // DP table: dp[i][j] = min cost to align uList[0..i-1] with tList[0..j-1]
+  // parent[i][j]: 1 = match/sub (diag), 2 = missing target word (left), 3 = extra user word (up)
+  const dp = Array.from({ length: m + 1 }, () => new Float64Array(n + 1));
+  const parent = Array.from({ length: m + 1 }, () => new Uint8Array(n + 1));
+
+  for (let i = 1; i <= m; i++) {
+    dp[i][0] = i * 1.0;
+    parent[i][0] = 3;
+  }
+  for (let j = 1; j <= n; j++) {
+    dp[0][j] = j * 1.0;
+    parent[0][j] = 2;
+  }
+
+  for (let i = 1; i <= m; i++) {
+    const uTok = uList[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const tTok = tList[j - 1];
+      let diagCost;
+      if (uTok.norm === tTok.norm) {
+        diagCost = dp[i - 1][j - 1];
+      } else {
+        const sim = charEditSimilarity(uTok.norm, tTok.norm);
+        diagCost = dp[i - 1][j - 1] + (1.35 - 0.55 * sim);
+      }
+      const missCost = dp[i][j - 1] + 1.0;
+      const extraCost = dp[i - 1][j] + 1.0;
+
+      // Tie-break preference: diag (match/sub) -> missing -> extra
+      if (diagCost <= missCost + 1e-9 && diagCost <= extraCost + 1e-9) {
+        dp[i][j] = diagCost;
+        parent[i][j] = 1;
+      } else if (missCost <= extraCost + 1e-9) {
+        dp[i][j] = missCost;
+        parent[i][j] = 2;
+      } else {
+        dp[i][j] = extraCost;
+        parent[i][j] = 3;
+      }
+    }
+  }
+
+  const rawOps = [];
+  let ci = m;
+  let cj = n;
+  while (ci > 0 || cj > 0) {
+    const step = parent[ci][cj];
+    if (step === 1) {
+      const uTok = uList[ci - 1];
+      const tTok = tList[cj - 1];
+      if (uTok.norm === tTok.norm) {
+        rawOps.push({
+          type: 'ok',
+          user: uTok.raw,
+          userClean: uTok.clean,
+          userNorm: uTok.norm,
+          expected: tTok.clean,
+          expectedNorm: tTok.norm,
+        });
+      } else {
+        rawOps.push({
+          type: 'sub',
+          user: uTok.clean,
+          userClean: uTok.clean,
+          userNorm: uTok.norm,
+          expected: tTok.clean,
+          expectedNorm: tTok.norm,
+        });
+      }
+      ci--;
+      cj--;
+    } else if (step === 2) {
+      const tTok = tList[cj - 1];
+      rawOps.push({
+        type: 'missing',
+        expected: tTok.clean,
+        expectedNorm: tTok.norm,
+      });
+      cj--;
+    } else {
+      const uTok = uList[ci - 1];
+      rawOps.push({
+        type: 'extra',
+        user: uTok.clean,
+        userClean: uTok.clean,
+        userNorm: uTok.norm,
+      });
+      ci--;
+    }
+  }
+  rawOps.reverse();
+
+  let okCount = 0;
+  let extraCount = 0;
+  for (const op of rawOps) {
+    if (op.type === 'ok') okCount++;
+    else if (op.type === 'extra') extraCount++;
+  }
+
+  const ops = coalesceContractionOps(rawOps);
+  const mistakes = [];
+  for (const op of ops) {
+    if (op.type === 'sub') {
+      mistakes.push({ kind: 'sub', user: op.user, expected: op.expected });
+    } else if (op.type === 'missing') {
+      mistakes.push({ kind: 'missing', user: '', expected: op.expected });
+    } else if (op.type === 'extra') {
+      mistakes.push({ kind: 'extra', user: op.user, expected: '' });
+    }
+  }
+
+  return {
+    skipped: false,
+    perfect: mistakes.length === 0,
+    ops,
+    targetCleanText: targetCleanSentence,
+    targetCount: n,
+    okCount,
+    extraCount,
+    mistakes,
+  };
+}
+
+function getRecallTargetSentences() {
+  if (!Array.isArray(AppState.rewriteSentences)) return [];
+  return AppState.rewriteSentences
+    .map((s) => (s?.rewritten || '').trim())
+    .filter(Boolean);
+}
+
+function syncRecallHeaderButtons() {
+  const inRewrite = !!AppState.inRewriteMode;
+  const inRecall = inRewrite && !!AppState.inRecallMode;
+
+  if (DOM.btnRecallToggle) {
+    DOM.btnRecallToggle.hidden = !inRewrite;
+    DOM.btnRecallToggle.classList.toggle('active', inRecall);
+    DOM.btnRecallToggle.setAttribute('aria-pressed', String(inRecall));
+  }
+  if (DOM.btnRecallReset) {
+    DOM.btnRecallReset.hidden = !inRecall;
+    const hasProgress = (AppState.recallAttempts && AppState.recallAttempts.length > 0) ||
+      !!(AppState.recallDraft || '').trim();
+    DOM.btnRecallReset.disabled = !hasProgress;
+  }
+}
+
+function updateRewriteBannerText() {
+  const bannerTextEl = DOM.rewriteBannerText || DOM.rewriteBanner?.querySelector('.rewrite-banner-text');
+  if (!bannerTextEl) return;
+
+  if (!AppState.inRecallMode) {
+    bannerTextEl.textContent = 'Showing full-text rewrite comparison';
+    return;
+  }
+
+  const targets = getRecallTargetSentences();
+  const total = targets.length;
+  const graded = Math.min(total, Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts.length : 0);
+  if (total === 0) {
+    bannerTextEl.textContent = 'Memory Recall';
+  } else if (graded >= total) {
+    bannerTextEl.textContent = `Memory Recall Complete · ${total} of ${total} Graded`;
+  } else {
+    bannerTextEl.textContent = `Memory Recall · Sentence ${graded + 1} of ${total}`;
+  }
+}
+
+function autoResizeRecallInput(inputEl) {
+  if (!inputEl) return;
+  inputEl.style.height = 'auto';
+  if (inputEl.scrollHeight > 0) {
+    inputEl.style.height = `${inputEl.scrollHeight}px`;
+  }
+}
+
+function renderRecallSheet(options = {}) {
+  if (!DOM.highlightLayer) return;
+
+  const targets = getRecallTargetSentences();
+  const total = targets.length;
+  const attempts = Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts : [];
+  const gradedCount = Math.min(total, attempts.length);
+
+  let html = '<div class="recall-sheet" id="recall-sheet">';
+
+  for (let i = 0; i < gradedCount; i++) {
+    const userText = attempts[i]?.userText ?? '';
+    const graded = gradeRecallAttempt(userText, targets[i]);
+
+    if (graded.perfect) {
+      html += `
+        <div class="recall-graded-item recall-graded-perfect" data-recall-index="${i}">
+          <span class="recall-index">${i + 1}.</span>
+          <div class="recall-perfect-line">${escapeHTML(userText.trim())}<span class="recall-perfect-mark" title="Spotless recall" aria-label="Correct">✓</span></div>
+        </div>`;
+    } else if (graded.skipped) {
+      html += `
+        <div class="recall-graded-item recall-graded-errors" data-recall-index="${i}">
+          <span class="recall-index">${i + 1}.</span>
+          <div class="recall-skipped-block">
+            <div class="recall-skipped-top">∧ Blank — revealed sentence:</div>
+            <div class="recall-skipped-bottom">${escapeHTML(graded.targetCleanText)}</div>
+          </div>
+        </div>`;
+    } else {
+      const tokensHtml = graded.ops.map((op) => {
+        if (op.type === 'ok') {
+          return `<span class="recall-token"><span class="recall-word-top">${escapeHTML(op.user)}</span><span class="recall-word-bottom" aria-hidden="true"></span></span>`;
+        }
+        if (op.type === 'sub') {
+          return `<span class="recall-token"><span class="recall-word-top recall-word-wrong">${escapeHTML(op.user)}</span><span class="recall-word-bottom recall-word-fix">${escapeHTML(op.expected)}</span></span>`;
+        }
+        if (op.type === 'missing') {
+          return `<span class="recall-token"><span class="recall-word-top recall-word-gap" title="Missing word" aria-label="Missing word">∧</span><span class="recall-word-bottom recall-word-fix">${escapeHTML(op.expected)}</span></span>`;
+        }
+        return `<span class="recall-token"><span class="recall-word-top recall-word-extra"><del>${escapeHTML(op.user)}</del></span><span class="recall-word-bottom" aria-hidden="true"></span></span>`;
+      }).join('');
+
+      html += `
+        <div class="recall-graded-item recall-graded-errors" data-recall-index="${i}">
+          <span class="recall-index">${i + 1}.</span>
+          <div class="recall-tokens-flow">${tokensHtml}</div>
+        </div>`;
+    }
+  }
+
+  if (gradedCount < total) {
+    const hintText = _recallEmptyEnterArmed
+      ? 'Line is empty — press Enter again to reveal this sentence, or start typing'
+      : 'Type from memory · Press Enter to grade';
+    const hintClass = _recallEmptyEnterArmed ? 'recall-input-hint armed' : 'recall-input-hint';
+    html += `
+      <div class="recall-active-row" id="recall-active-row">
+        <span class="recall-index">${gradedCount + 1}.</span>
+        <div class="recall-active-input-wrap">
+          <textarea
+            class="recall-input"
+            id="recall-input"
+            rows="1"
+            placeholder="Write sentence ${gradedCount + 1} from memory..."
+            spellcheck="false"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="sentences"
+          >${escapeHTML(AppState.recallDraft || '')}</textarea>
+          <span class="${hintClass}" id="recall-input-hint">${escapeHTML(hintText)}</span>
+        </div>
+      </div>`;
+  } else if (total > 0) {
+    html += `
+      <div class="recall-complete-note">
+        All ${total} sentence${total !== 1 ? 's' : ''} graded · Review your notes above, hit <strong>Reset</strong> to practice again, or click <strong>Recall</strong> to return to Rewrite view.
+      </div>`;
+  }
+
+  html += '</div>';
+  DOM.highlightLayer.innerHTML = html;
+
+  const inputEl = DOM.highlightLayer.querySelector('#recall-input');
+  if (inputEl) {
+    autoResizeRecallInput(inputEl);
+    if (!options.skipFocus) {
+      inputEl.focus();
+      const endPos = inputEl.value.length;
+      if (typeof inputEl.setSelectionRange === 'function') {
+        try {
+          inputEl.setSelectionRange(endPos, endPos);
+        } catch (_) {}
+      }
+    }
+    if (options.scrollToActive) {
+      const activeRow = DOM.highlightLayer.querySelector('#recall-active-row');
+      activeRow?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+    }
+  } else if (options.scrollToActive) {
+    const noteEl = DOM.highlightLayer.querySelector('.recall-complete-note');
+    noteEl?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function renderRecallSidebar() {
+  if (!DOM.correctionsList) return;
+
+  const targets = getRecallTargetSentences();
+  const total = targets.length;
+  const attempts = Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts : [];
+  const gradedCount = Math.min(total, attempts.length);
+
+  if (gradedCount === 0) {
+    if (DOM.summaryText) {
+      DOM.summaryText.innerHTML = `<p><strong>Memory Recall</strong> — 0 of ${total} graded</p>`;
+    }
+    DOM.correctionsList.innerHTML = `
+      <div style="padding:24px;text-align:center;color:var(--text-muted);font-size:0.88rem;font-style:italic;">
+        Type each rewritten sentence from memory and press <strong>Enter</strong>.<br><br>Your word accuracy and any slips will be tallied here as you go.
+      </div>`;
+    return;
+  }
+
+  let totalTargetWords = 0;
+  let totalOkWords = 0;
+  let totalExtraWords = 0;
+  let perfectSentences = 0;
+  const mistakeCards = [];
+
+  for (let i = 0; i < gradedCount; i++) {
+    const graded = gradeRecallAttempt(attempts[i]?.userText ?? '', targets[i]);
+    totalTargetWords += graded.targetCount;
+    totalOkWords += graded.okCount;
+    totalExtraWords += graded.extraCount;
+    if (graded.perfect) {
+      perfectSentences++;
+    } else {
+      for (const m of graded.mistakes) {
+        mistakeCards.push({ sentenceIdx: i, ...m });
+      }
+    }
+  }
+
+  const denom = totalTargetWords + totalExtraWords;
+  const accuracyPct = denom > 0 ? Math.round((totalOkWords / denom) * 100) : 100;
+
+  if (DOM.summaryText) {
+    DOM.summaryText.innerHTML = `
+      <p><strong>Memory Recall</strong> — ${gradedCount}/${total} graded · <strong>${accuracyPct}%</strong> word accuracy (${perfectSentences}/${gradedCount} spotless)</p>`;
+  }
+
+  if (mistakeCards.length === 0) {
+    DOM.correctionsList.innerHTML = `
+      <div style="padding:24px;text-align:center;color:var(--text-muted);font-size:0.88rem;font-style:italic;">
+        Spotless memory recall${gradedCount === total ? ' across the entire passage' : ' so far'}, partner!
+      </div>`;
+    return;
+  }
+
+  DOM.correctionsList.innerHTML = mistakeCards.map((item) => {
+    const sentNum = item.sentenceIdx + 1;
+    if (item.kind === 'sub') {
+      return `
+        <div class="correction-card recall-mistake-card" data-recall-sentence="${item.sentenceIdx}">
+          <div class="recall-card-header">
+            <span class="error-badge error-grammar">Wrong Word</span>
+            <span class="recall-card-sent-num">Sentence ${sentNum}</span>
+          </div>
+          <div class="recall-card-diff">
+            <span class="recall-card-wrong">${escapeHTML(item.user)}</span>
+            <span class="recall-card-arrow">→</span>
+            <span class="recall-card-right">${escapeHTML(item.expected)}</span>
+          </div>
+        </div>`;
+    }
+    if (item.kind === 'missing') {
+      return `
+        <div class="correction-card recall-mistake-card" data-recall-sentence="${item.sentenceIdx}">
+          <div class="recall-card-header">
+            <span class="error-badge error-recall-miss">Missed Word</span>
+            <span class="recall-card-sent-num">Sentence ${sentNum}</span>
+          </div>
+          <div class="recall-card-diff">
+            <span class="recall-card-arrow">∧</span>
+            <span class="recall-card-right">${escapeHTML(item.expected)}</span>
+          </div>
+        </div>`;
+    }
+    if (item.kind === 'extra') {
+      return `
+        <div class="correction-card recall-mistake-card" data-recall-sentence="${item.sentenceIdx}">
+          <div class="recall-card-header">
+            <span class="error-badge error-spelling">Extra Word</span>
+            <span class="recall-card-sent-num">Sentence ${sentNum}</span>
+          </div>
+          <div class="recall-card-diff">
+            <span class="recall-card-wrong">${escapeHTML(item.user)}</span>
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="correction-card recall-mistake-card" data-recall-sentence="${item.sentenceIdx}">
+        <div class="recall-card-header">
+          <span class="error-badge error-recall-miss">Revealed</span>
+          <span class="recall-card-sent-num">Sentence ${sentNum}</span>
+        </div>
+        <div class="recall-card-diff">
+          <span class="recall-card-right">${escapeHTML(item.expected)}</span>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function submitCurrentRecallLine() {
+  if (!AppState.inRewriteMode || !AppState.inRecallMode) return;
+  const targets = getRecallTargetSentences();
+  const total = targets.length;
+  if (!Array.isArray(AppState.recallAttempts)) {
+    AppState.recallAttempts = [];
+  }
+  if (AppState.recallAttempts.length >= total) return;
+
+  const inputEl = DOM.highlightLayer?.querySelector('#recall-input');
+  const rawVal = inputEl ? inputEl.value : (AppState.recallDraft || '');
+  const cleaned = rawVal.replace(/[\r\n]+/g, ' ').trim();
+
+  if (!cleaned) {
+    if (!_recallEmptyEnterArmed) {
+      _recallEmptyEnterArmed = true;
+      const hintEl = DOM.highlightLayer?.querySelector('#recall-input-hint');
+      if (hintEl) {
+        hintEl.textContent = 'Line is empty — press Enter again to reveal this sentence, or start typing';
+        hintEl.classList.add('armed');
+      }
+      return;
+    }
+    _recallEmptyEnterArmed = false;
+  } else {
+    _recallEmptyEnterArmed = false;
+  }
+
+  AppState.recallAttempts.push({ userText: cleaned });
+  AppState.recallDraft = '';
+
+  updateRewriteBannerText();
+  syncRecallHeaderButtons();
+  renderRecallSheet({ scrollToActive: true });
+  renderRecallSidebar();
+  saveActiveSession();
+  autoSaveEntry();
+}
+
+function enterRecallMode() {
+  if (!AppState.inRewriteMode) return;
+  stopCurrentAudio();
+  AppState.inRecallMode = true;
+  AppState.activeRewriteIndex = null;
+  _recallEmptyEnterArmed = false;
+
+  DOM.journalContainer?.classList.add('view-recall');
+  updateRewriteBannerText();
+  syncRecallHeaderButtons();
+  renderRecallSheet();
+  renderRecallSidebar();
+}
+
+function exitRecallMode(restoreRewriteView = true) {
+  if (!AppState.inRecallMode) return;
+  const liveInput = DOM.highlightLayer?.querySelector('#recall-input');
+  if (liveInput) {
+    AppState.recallDraft = liveInput.value;
+  }
+  AppState.inRecallMode = false;
+  _recallEmptyEnterArmed = false;
+  DOM.journalContainer?.classList.remove('view-recall');
+  updateRewriteBannerText();
+  syncRecallHeaderButtons();
+
+  if (restoreRewriteView && AppState.inRewriteMode) {
+    renderInterleavedRewrite(DOM.textarea ? DOM.textarea.value : '', AppState.errors, AppState.appliedFixes);
+    if (DOM.summaryText) {
+      DOM.summaryText.innerHTML = `<p><strong>Full-Text Rewrite Comparison</strong></p>`;
+    }
+    if (DOM.correctionsList) {
+      DOM.correctionsList.innerHTML = `
+        <div style="padding:24px;text-align:center;color:var(--text-muted);font-size:0.88rem;font-style:italic;">
+          Interact with a rewritten sentence to view its explanation here.
+        </div>`;
+    }
+  }
+}
+
+function toggleRecallMode() {
+  if (!AppState.inRewriteMode) return;
+  if (AppState.inRecallMode) {
+    exitRecallMode(true);
+    saveActiveSession();
+  } else {
+    enterRecallMode();
+  }
+}
+
+function resetRecallSession() {
+  if (!AppState.inRewriteMode || !AppState.inRecallMode) return;
+  AppState.recallAttempts = [];
+  AppState.recallDraft = '';
+  _recallEmptyEnterArmed = false;
+
+  updateRewriteBannerText();
+  syncRecallHeaderButtons();
+  renderRecallSheet();
+  renderRecallSidebar();
+  saveActiveSession();
+  autoSaveEntry();
+  showToast('Recall sheet cleared — ready from Sentence 1.', 'info');
+}
+
+/* --------------------------------------------------------------------------
    5. API FUNCTIONS
    All return Promises; errors are thrown and caught by callers.
    -------------------------------------------------------------------------- */
@@ -581,6 +1372,9 @@ async function evaluate(force = false) {
     // Clear rewrite/hone cache since we have a fresh evaluation
     AppState.rewriteSentences = [];
     AppState.rewriteOriginalText = null;
+    AppState.recallAttempts = [];
+    AppState.recallDraft = '';
+    AppState.inRecallMode = false;
     AppState.honedText = null;
     AppState.honeImprovements = [];
     AppState.rewrittenOnce = false;
@@ -673,7 +1467,13 @@ async function rewrite(force = false) {
  */
 function enterRewriteMode(sentences, resetOriginal = false) {
   AppState.inRewriteMode = true;
+  AppState.inRecallMode = false;
+  _recallEmptyEnterArmed = false;
   AppState.rewriteSentences = sentences;
+  if (resetOriginal) {
+    AppState.recallAttempts = [];
+    AppState.recallDraft = '';
+  }
   // Capture the original text that rewrite offsets are computed against
   if (resetOriginal || AppState.rewriteOriginalText === null || AppState.rewriteOriginalText === undefined) {
     AppState.rewriteOriginalText = DOM.textarea.value;
@@ -683,11 +1483,13 @@ function enterRewriteMode(sentences, resetOriginal = false) {
   }
 
   // Show the rewrite banner
+  updateRewriteBannerText();
   if (DOM.rewriteBanner) {
     DOM.rewriteBanner.style.display = 'flex';
   }
 
   // Toggle class on container
+  DOM.journalContainer?.classList.remove('view-recall');
   DOM.journalContainer?.classList.add('view-rewrite');
 
   AppState.activeRewriteIndex = null;
@@ -718,6 +1520,9 @@ function enterRewriteMode(sentences, resetOriginal = false) {
  *                               Pass false when immediately entering another mode (hone/evaluate) to avoid a flash.
  */
 function exitRewriteMode(restoreUI = true) {
+  if (AppState.inRecallMode) {
+    exitRecallMode(false);
+  }
   AppState.inRewriteMode = false;
   AppState.activeRewriteIndex = null;
   stopCurrentAudio();
@@ -731,7 +1536,8 @@ function exitRewriteMode(restoreUI = true) {
   }
 
   // Toggle class on container
-  DOM.journalContainer?.classList.remove('view-rewrite');
+  DOM.journalContainer?.classList.remove('view-rewrite', 'view-recall');
+  syncRecallHeaderButtons();
 
   if (restoreUI) {
     // Re-render standard highlights and corrections
@@ -2080,6 +2886,9 @@ function loadEntry(id, options = {}) {
   AppState.appliedFixes = entry.appliedFixes || [];
   AppState.rewriteSentences = entry.rewriteSentences || [];
   AppState.rewriteOriginalText = entry.rewriteOriginalText || null;
+  AppState.recallAttempts = Array.isArray(entry.recallAttempts) ? entry.recallAttempts : [];
+  AppState.recallDraft = entry.recallDraft || '';
+  AppState.inRecallMode = false;
   AppState.overallScore = entry.overallScore ?? null;
   AppState.summary = entry.summary || '';
   AppState.honedText = entry.honedText ?? null;
@@ -2158,6 +2967,9 @@ function newEntry(isInit = false, options = {}) {
   AppState.summary        = '';
   AppState.rewriteSentences = [];
   AppState.rewriteOriginalText = null;
+  AppState.recallAttempts = [];
+  AppState.recallDraft = '';
+  AppState.inRecallMode = false;
   AppState.honedText = null;
   AppState.honeImprovements = [];
   AppState.evaluatedOnce = false;
@@ -2319,6 +3131,7 @@ function updateButtonStates() {
     DOM.btnHone.classList.toggle('btn--active', AppState.inHoneMode);
     DOM.btnHone.setAttribute('aria-pressed', String(AppState.inHoneMode));
   }
+  syncRecallHeaderButtons();
 }
 
 /**
@@ -2372,6 +3185,8 @@ function autoSaveEntry() {
     summary: inHone ? (AppState.summaryBeforeHone || '') : AppState.summary,
     rewriteSentences: AppState.rewriteSentences,
     rewriteOriginalText: AppState.rewriteOriginalText,
+    recallAttempts: AppState.recallAttempts,
+    recallDraft: AppState.recallDraft,
     honedText: AppState.honedText,
     honeImprovements: AppState.honeImprovements
   };
@@ -3296,6 +4111,8 @@ function buildActiveSessionSnapshot() {
     inRewriteMode: AppState.inRewriteMode,
     rewriteSentences: AppState.rewriteSentences,
     rewriteOriginalText: AppState.rewriteOriginalText,
+    recallAttempts: AppState.recallAttempts,
+    recallDraft: AppState.recallDraft,
     activeRewriteIndex: AppState.activeRewriteIndex,
     inHoneMode: AppState.inHoneMode,
     honedText: AppState.honedText,
@@ -3465,8 +4282,11 @@ function restoreActiveSession(sessionData) {
     AppState.correctionsSidebarOpen = session.correctionsSidebarOpen || false;
     AppState.historySidebarOpen = session.historySidebarOpen || false;
     AppState.inRewriteMode = session.inRewriteMode || false;
+    AppState.inRecallMode = false;
     AppState.rewriteSentences = session.rewriteSentences || [];
     AppState.rewriteOriginalText = session.rewriteOriginalText || null;
+    AppState.recallAttempts = Array.isArray(session.recallAttempts) ? session.recallAttempts : [];
+    AppState.recallDraft = session.recallDraft || '';
     AppState.activeRewriteIndex = session.activeRewriteIndex ?? null;
     AppState.inHoneMode = session.inHoneMode || false;
     AppState.honedText = session.honedText ?? null;
@@ -3490,9 +4310,10 @@ function restoreActiveSession(sessionData) {
     if (AppState.inRewriteMode) {
       if (DOM.textarea) DOM.textarea.readOnly = false;
       if (DOM.highlightLayer) DOM.highlightLayer.removeAttribute('aria-hidden');
+      updateRewriteBannerText();
       if (DOM.rewriteBanner) DOM.rewriteBanner.style.display = 'flex';
       if (DOM.honeBanner) DOM.honeBanner.style.display = 'none';
-      DOM.journalContainer?.classList.remove('view-hone');
+      DOM.journalContainer?.classList.remove('view-hone', 'view-recall');
       DOM.journalContainer?.classList.add('view-rewrite');
       renderHighlights(DOM.textarea.value, AppState.errors, AppState.appliedFixes);
       
@@ -3744,6 +4565,7 @@ function setupEventListeners() {
       AppState.errors.length > 0 ||
       AppState.appliedFixes.length > 0 ||
       AppState.rewriteSentences.length > 0 ||
+      AppState.recallAttempts.length > 0 ||
       AppState.honedText !== null ||
       AppState.overallScore !== null ||
       AppState.evaluatedOnce ||
@@ -3761,6 +4583,9 @@ function setupEventListeners() {
       }
       AppState.rewriteSentences = [];
       AppState.rewriteOriginalText = null;
+      AppState.recallAttempts = [];
+      AppState.recallDraft = '';
+      AppState.inRecallMode = false;
       AppState.honedText = null;
       AppState.honeImprovements = [];
       AppState.errors = [];
@@ -3843,6 +4668,8 @@ function setupEventListeners() {
   }
   DOM.btnNewEntry?.addEventListener('click', newEntry);
   DOM.btnCopyText?.addEventListener('click', copyCurrentText);
+  DOM.btnRecallToggle?.addEventListener('click', toggleRecallMode);
+  DOM.btnRecallReset?.addEventListener('click', resetRecallSession);
 
   // --- Sidebar toggles ---
   DOM.historyToggle?.addEventListener('click', toggleHistorySidebar);
@@ -3897,8 +4724,23 @@ function setupEventListeners() {
     }
   });
 
-  // --- Delegated click: Apply Fix / Dismiss in correction cards ---
+  // --- Delegated click: Apply Fix / Dismiss in correction cards (or scroll to Recall mistake) ---
   DOM.correctionsList?.addEventListener('click', (e) => {
+    const recallCard = e.target.closest('.recall-mistake-card[data-recall-sentence]');
+    if (recallCard && AppState.inRewriteMode && AppState.inRecallMode) {
+      const idx = parseInt(recallCard.getAttribute('data-recall-sentence'), 10);
+      const targetItem = DOM.highlightLayer?.querySelector(`.recall-graded-item[data-recall-index="${idx}"]`);
+      if (targetItem) {
+        targetItem.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+        targetItem.classList.add('recall-pulse');
+        setTimeout(() => targetItem.classList.remove('recall-pulse'), 900);
+        if (window.innerWidth <= 1024) {
+          closeSidebars();
+        }
+      }
+      return;
+    }
+
     const fixBtn = e.target.closest('[data-fix-uid], [data-fix-index]');
     if (fixBtn) {
       const target = fixBtn.dataset.fixUid || parseInt(fixBtn.dataset.fixIndex, 10);
@@ -3952,7 +4794,7 @@ function setupEventListeners() {
 
   // --- Prevent focus loss (blur) when clicking non-focusable elements inside interleaved block ---
   DOM.highlightLayer?.addEventListener('mousedown', (e) => {
-    if (!AppState.inRewriteMode) return;
+    if (!AppState.inRewriteMode || AppState.inRecallMode) return;
     
     // If they clicked a mark, TTS speaker button, or waveform panel, let their handlers run naturally
     if (
@@ -4026,8 +4868,45 @@ function setupEventListeners() {
   DOM.highlightLayer?.addEventListener('pointerup', endWaveformScrub);
   DOM.highlightLayer?.addEventListener('pointercancel', endWaveformScrub);
 
+  // --- Recall mode delegated input & Enter grading ---
+  DOM.highlightLayer?.addEventListener('input', (e) => {
+    const recallInput = e.target.closest('#recall-input');
+    if (!recallInput || !AppState.inRecallMode) return;
+    autoResizeRecallInput(recallInput);
+    AppState.recallDraft = recallInput.value;
+    if (_recallEmptyEnterArmed && recallInput.value.trim()) {
+      _recallEmptyEnterArmed = false;
+      const hintEl = DOM.highlightLayer?.querySelector('#recall-input-hint');
+      if (hintEl) {
+        hintEl.textContent = 'Type from memory · Press Enter to grade';
+        hintEl.classList.remove('armed');
+      }
+    }
+    syncRecallHeaderButtons();
+    scheduleSaveActiveSession();
+  });
+
+  DOM.highlightLayer?.addEventListener('keydown', (e) => {
+    const recallInput = e.target.closest('#recall-input');
+    if (!recallInput || !AppState.inRecallMode) return;
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      submitCurrentRecallLine();
+    }
+  });
+
   // --- Delegated click: Undo applied fix, open mobile popover on tap, or select rewritten sentence ---
   DOM.highlightLayer?.addEventListener('click', (e) => {
+    if (AppState.inRewriteMode && AppState.inRecallMode) {
+      if (!e.target.closest('#recall-input') && !e.target.closest('.recall-graded-item')) {
+        const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
+        if (!selection || selection.isCollapsed) {
+          DOM.highlightLayer?.querySelector('#recall-input')?.focus();
+        }
+      }
+      return;
+    }
     const markApplied = e.target.closest('.mark-applied-fix');
     if (markApplied) {
       e.stopPropagation();
@@ -4474,6 +5353,9 @@ function resetWorkspaceUI() {
   AppState.summary = '';
   AppState.lastRestoredError = null;
   AppState.inRewriteMode = false;
+  AppState.inRecallMode = false;
+  AppState.recallAttempts = [];
+  AppState.recallDraft = '';
   AppState.rewriteSentences = [];
   AppState.rewriteOriginalText = null;
   AppState.activeRewriteIndex = null;
@@ -4499,7 +5381,8 @@ function resetWorkspaceUI() {
   }
   if (DOM.rewriteBanner) DOM.rewriteBanner.style.display = 'none';
   if (DOM.honeBanner) DOM.honeBanner.style.display = 'none';
-  DOM.journalContainer?.classList.remove('view-rewrite', 'view-hone');
+  DOM.journalContainer?.classList.remove('view-rewrite', 'view-recall', 'view-hone');
+  syncRecallHeaderButtons();
   if (DOM.historyList) DOM.historyList.innerHTML = '';
   clearCorrections();
   updateCounts();

@@ -154,6 +154,18 @@ def init_db(
                     media_type TEXT NOT NULL DEFAULT 'audio/wav',
                     created_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS user_recordings (
+                    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    sentence_key TEXT NOT NULL,
+                    audio_blob BLOB NOT NULL,
+                    media_type TEXT NOT NULL DEFAULT 'audio/wav',
+                    duration_sec REAL NOT NULL DEFAULT 0.0,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (user_id, sentence_key)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_user_recordings_user_id ON user_recordings(user_id);
                 """
             )
             if bootstrap_users:
@@ -527,5 +539,97 @@ def save_tts_audio(
                 (key_hash, audio_bytes, media_type or "audio/wav", now_iso),
             )
             conn.commit()
+        finally:
+            conn.close()
+def _recording_sentence_key(sentence_text: str) -> str:
+    clean = (sentence_text or "").strip()
+    if not clean:
+        return ""
+    return _hash_token(clean)
+
+
+def get_user_recording(
+    user_id: int,
+    sentence_text: str,
+    db_path: Path | str | None = None,
+) -> tuple[bytes, str, float] | None:
+    """Fetch a user's saved shadowing recording for a rewritten sentence, if any."""
+    sentence_key = _recording_sentence_key(sentence_text)
+    if not sentence_key:
+        return None
+    conn = _connect(db_path)
+    try:
+        row = conn.execute(
+            """
+            SELECT audio_blob, media_type, duration_sec
+            FROM user_recordings
+            WHERE user_id = ? AND sentence_key = ?
+            """,
+            (user_id, sentence_key),
+        ).fetchone()
+        if not row:
+            return None
+        return (
+            bytes(row["audio_blob"]),
+            str(row["media_type"] or "audio/wav"),
+            float(row["duration_sec"] or 0.0),
+        )
+    finally:
+        conn.close()
+
+
+def save_user_recording(
+    user_id: int,
+    sentence_text: str,
+    audio_bytes: bytes,
+    media_type: str = "audio/wav",
+    duration_sec: float = 0.0,
+    db_path: Path | str | None = None,
+) -> str:
+    """Upsert a user's single shadowing recording (0 or 1 per rewritten sentence)."""
+    sentence_key = _recording_sentence_key(sentence_text)
+    if not sentence_key or not audio_bytes:
+        raise ValueError("Sentence text and audio bytes must not be empty.")
+    safe_duration = max(0.0, float(duration_sec or 0.0))
+    now_iso = _utc_now_iso()
+    with _write_lock:
+        conn = _connect(db_path)
+        try:
+            conn.execute(
+                """
+                INSERT INTO user_recordings (user_id, sentence_key, audio_blob, media_type, duration_sec, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, sentence_key) DO UPDATE SET
+                    audio_blob = excluded.audio_blob,
+                    media_type = excluded.media_type,
+                    duration_sec = excluded.duration_sec,
+                    updated_at = excluded.updated_at
+                """,
+                (user_id, sentence_key, audio_bytes, media_type or "audio/wav", safe_duration, now_iso),
+            )
+            conn.commit()
+            return now_iso
+        finally:
+            conn.close()
+
+
+def delete_user_recording(
+    user_id: int,
+    sentence_text: str,
+    db_path: Path | str | None = None,
+) -> bool:
+    """Delete a user's shadowing recording for a rewritten sentence."""
+    sentence_key = _recording_sentence_key(sentence_text)
+    if not sentence_key:
+        return False
+    with _write_lock:
+        conn = _connect(db_path)
+        try:
+            cur = conn.execute(
+                "DELETE FROM user_recordings WHERE user_id = ? AND sentence_key = ?",
+                (user_id, sentence_key),
+            )
+            conn.commit()
+            return cur.rowcount > 0
         finally:
             conn.close()

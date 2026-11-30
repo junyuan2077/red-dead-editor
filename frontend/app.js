@@ -400,7 +400,7 @@ function renderInterleavedRewrite(text, errors, appliedFixes) {
     html += `
       <div class="interleaved-block${isActive ? ' active-block' : ''}" data-index="${i}">
         <div class="interleaved-original">${originalHtml}</div>
-        <div class="interleaved-rewritten" tabindex="0"><span class="interleaved-rewritten-main"><span class="interleaved-rewritten-text">${escapeHTML(item.rewritten)}</span><button class="btn-tts-play" type="button" aria-label="Listen to rewritten sentence" title="Listen"><svg class="icon-tts-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="icon-tts-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button></span><span class="tts-time-display" hidden>0:00 / 0:00</span></div>
+        <div class="interleaved-rewritten" tabindex="0"><span class="interleaved-rewritten-main"><span class="interleaved-rewritten-text">${escapeHTML(item.rewritten)}</span><span class="interleaved-sentence-actions"><button class="btn-sentence-copy" type="button" aria-label="Copy rewritten sentence" title="Copy sentence"><svg class="icon-copy-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="icon-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></button><button class="btn-tts-play" type="button" aria-label="Listen to rewritten sentence" title="Listen"><svg class="icon-tts-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="icon-tts-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button><button class="btn-tts-repeat" type="button" disabled aria-label="Record and repeat sentence" title="Listen first to enable Repeat"><span class="btn-repeat-hold-progress" aria-hidden="true"></span><svg class="icon-repeat-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><svg class="icon-repeat-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><svg class="icon-repeat-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button></span></span><span class="tts-time-display" hidden>0:00 / 0:00</span></div>
         <div class="tts-waveform-panel" hidden><div class="tts-waveform-stage"><canvas class="tts-waveform-canvas" aria-label="Audio waveform"></canvas></div><button class="btn-tts-speed" type="button" title="Playback speed" aria-label="Playback speed">1.0x</button></div>
       </div>`;
   }
@@ -1783,37 +1783,88 @@ class AudioCache {
 
 const audioCache = new AudioCache();
 const TTS_CACHE_PREFIX = 'gemini_tts_v2:';
+const RECORDING_CACHE_PREFIX = 'user_rec_v1:';
 const WAVEFORM_BIN_COUNT = 320;
 const TTS_SPEED_PRESETS = [1.0, 1.25, 1.5, 0.5, 0.75];
 const MIN_LOOP_SPAN_S = 0.15;
+const REPEAT_MIN_AUTO_STOP_S = 4.0;
+const REPEAT_AUTO_STOP_RATIO = 1.3;
+const REPEAT_AUTO_STOP_BUFFER_S = 1.5;
+const REPEAT_HOLD_DURATION_MS = 800;
+const RECORDING_WAV_SAMPLE_RATE = 16000;
 
 let currentAudio = null;
 let currentAudioElement = null;
 let _waveformAudioCtx = null;
 
 const waveformState = {
-  sentenceIndex:  null,
-  text:           '',
-  requestId:      0,
-  loading:        false,
-  isReady:        false,
-  rawBins:        null,
-  duration:       0,
-  playbackRate:   1.0,
-  loopA:          null,
-  loopB:          null,
-  isScrubbing:    false,
-  rafId:          null,
-  resizeObserver: null,
-  lastTimeText:   '',
-  blockEl:        null,
-  rewrittenEl:    null,
-  timeEl:         null,
-  panelEl:        null,
-  stageEl:        null,
-  canvasEl:       null,
-  speedBtnEl:     null,
+  sentenceIndex:     null,
+  text:              '',
+  requestId:         0,
+  loading:           false,
+  isReady:           false,
+  activeTrack:       'tts',   // 'tts' | 'recording'
+  // Original TTS reference track
+  ttsBlob:           null,
+  ttsRawBins:        null,
+  ttsDuration:       0,
+  // User shadowing recording track (0 or 1 per rewritten sentence)
+  userBlob:          null,
+  userRawBins:       null,
+  userDuration:      0,
+  hasRecording:      false,
+  // Live recording capture state
+  isRecording:       false,
+  recordSessionId:   0,
+  recordStartTime:   0,
+  recordMaxDuration: 0,
+  recordLiveBins:    null,
+  recordLastBinIdx:  -1,
+  recordPeakRef:     0.08,
+  recordTimerId:     null,
+  mediaRecorder:     null,
+  mediaStream:       null,
+  recordAudioCtx:    null,
+  recordSourceNode:  null,
+  recordAnalyser:    null,
+  recordTimeData:    null,
+  recordChunks:      [],
+  // Playback, loop & UI references
+  playbackRate:      1.0,
+  loopA:             null,
+  loopB:             null,
+  isScrubbing:       false,
+  rafId:             null,
+  resizeObserver:    null,
+  lastTimeText:      '',
+  blockEl:           null,
+  rewrittenEl:       null,
+  repeatBtnEl:       null,
+  timeEl:            null,
+  panelEl:           null,
+  stageEl:           null,
+  canvasEl:          null,
+  speedBtnEl:        null,
 };
+
+function computeRepeatAutoStopSeconds(origDuration) {
+  const safeOrig = Number.isFinite(origDuration) && origDuration > 0 ? origDuration : 2.0;
+  return Math.max(REPEAT_MIN_AUTO_STOP_S, safeOrig * REPEAT_AUTO_STOP_RATIO + REPEAT_AUTO_STOP_BUFFER_S);
+}
+
+function getRecordingCacheKey(sentenceText) {
+  const user = (AppState.username || 'anon').trim().toLowerCase();
+  return `${RECORDING_CACHE_PREFIX}${user}:${(sentenceText || '').trim()}`;
+}
+
+function utf8ToBase64(str) {
+  const bytes = new TextEncoder().encode(str || '');
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 
 function formatAudioTime(seconds) {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -1823,15 +1874,38 @@ function formatAudioTime(seconds) {
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
 
-function getWaveformDuration() {
+function getActiveTrackDuration() {
+  if (waveformState.isRecording) {
+    return waveformState.recordMaxDuration > 0 ? waveformState.recordMaxDuration : REPEAT_MIN_AUTO_STOP_S;
+  }
   if (currentAudio instanceof Audio && Number.isFinite(currentAudio.duration) && currentAudio.duration > 0) {
     return currentAudio.duration;
   }
-  return waveformState.duration > 0 ? waveformState.duration : 0;
+  if (waveformState.activeTrack === 'recording' && waveformState.userDuration > 0) {
+    return waveformState.userDuration;
+  }
+  return waveformState.ttsDuration > 0 ? waveformState.ttsDuration : 0;
+}
+
+function getCanvasTimelineSpan() {
+  if (waveformState.isRecording) {
+    return Math.max(0.1, waveformState.recordMaxDuration || REPEAT_MIN_AUTO_STOP_S);
+  }
+  if (waveformState.activeTrack === 'recording' && waveformState.hasRecording) {
+    const userDur = (currentAudio instanceof Audio && Number.isFinite(currentAudio.duration) && currentAudio.duration > 0)
+      ? currentAudio.duration
+      : waveformState.userDuration;
+    return Math.max(0.1, waveformState.ttsDuration || 0, userDur || 0);
+  }
+  const ttsDur = (currentAudio instanceof Audio && Number.isFinite(currentAudio.duration) && currentAudio.duration > 0)
+    ? currentAudio.duration
+    : waveformState.ttsDuration;
+  return Math.max(0.1, ttsDur || 0);
 }
 
 function hasActiveABLoop() {
   return (
+    !waveformState.isRecording &&
     waveformState.loopA !== null &&
     waveformState.loopB !== null &&
     waveformState.loopB - waveformState.loopA >= MIN_LOOP_SPAN_S
@@ -1840,10 +1914,18 @@ function hasActiveABLoop() {
 
 function updateWaveformTimeDisplay() {
   if (!waveformState.timeEl) return;
-  const dur = getWaveformDuration();
-  const cur = (currentAudio instanceof Audio && Number.isFinite(currentAudio.currentTime))
-    ? Math.max(0, Math.min(dur || currentAudio.currentTime, currentAudio.currentTime))
-    : 0;
+  let cur = 0;
+  let dur = 0;
+  if (waveformState.isRecording) {
+    dur = waveformState.recordMaxDuration || REPEAT_MIN_AUTO_STOP_S;
+    const elapsed = (performance.now() - waveformState.recordStartTime) / 1000;
+    cur = Math.max(0, Math.min(dur, elapsed));
+  } else {
+    dur = getActiveTrackDuration();
+    cur = (currentAudio instanceof Audio && Number.isFinite(currentAudio.currentTime))
+      ? Math.max(0, Math.min(dur || currentAudio.currentTime, currentAudio.currentTime))
+      : 0;
+  }
   const text = `${formatAudioTime(cur)} / ${formatAudioTime(dur)}`;
   if (text !== waveformState.lastTimeText) {
     waveformState.timeEl.textContent = text;
@@ -1855,6 +1937,82 @@ function updateWaveformSpeedLabel() {
   if (!waveformState.speedBtnEl) return;
   const rate = waveformState.playbackRate;
   waveformState.speedBtnEl.textContent = Number.isInteger(rate) ? `${rate}.0x` : `${rate}x`;
+}
+
+function syncRepeatButtonUI() {
+  if (!DOM.highlightLayer) return;
+  const allRepeatBtns = DOM.highlightLayer.querySelectorAll('.btn-tts-repeat');
+  allRepeatBtns.forEach((btn) => {
+    const blockEl = btn.closest('.interleaved-block');
+    const idx = blockEl ? parseInt(blockEl.getAttribute('data-index'), 10) : null;
+    const isActiveBlock = (
+      idx !== null &&
+      waveformState.sentenceIndex === idx &&
+      waveformState.isReady &&
+      !waveformState.loading
+    );
+
+    btn.disabled = !isActiveBlock;
+    if (!isActiveBlock) {
+      btn.classList.remove('repeat-has-recording', 'repeat-recording', 'repeat-playing', 'btn--holding', 'btn--fulfilled');
+      btn.style.setProperty('--hold-progress', '0');
+      btn.title = 'Listen first to enable Repeat';
+      btn.setAttribute('aria-label', 'Listen first to enable Repeat');
+      return;
+    }
+
+    const isRec = waveformState.isRecording;
+    const hasRec = waveformState.hasRecording;
+    const isPlayingRec = (
+      !isRec &&
+      hasRec &&
+      waveformState.activeTrack === 'recording' &&
+      currentAudio instanceof Audio &&
+      !currentAudio.paused
+    );
+
+    btn.classList.toggle('repeat-has-recording', hasRec && !isRec);
+    btn.classList.toggle('repeat-recording', isRec);
+    btn.classList.toggle('repeat-playing', isPlayingRec);
+
+    if (isRec) {
+      btn.title = 'Recording... Click to stop early';
+      btn.setAttribute('aria-label', 'Stop recording');
+    } else if (isPlayingRec) {
+      btn.title = 'Pause your recording · Hold to re-record';
+      btn.setAttribute('aria-label', 'Pause your recording');
+    } else if (hasRec) {
+      btn.title = 'Play your recording · Hold to re-record';
+      btn.setAttribute('aria-label', 'Play your recording');
+    } else {
+      btn.title = 'Record yourself repeating this sentence';
+      btn.setAttribute('aria-label', 'Record yourself repeating this sentence');
+    }
+  });
+
+  if (waveformState.rewrittenEl) {
+    const ttsPlaying = (
+      !waveformState.isRecording &&
+      !waveformState.loading &&
+      waveformState.activeTrack === 'tts' &&
+      currentAudio instanceof Audio &&
+      !currentAudio.paused
+    );
+    const recPlaying = (
+      !waveformState.isRecording &&
+      !waveformState.loading &&
+      waveformState.activeTrack === 'recording' &&
+      currentAudio instanceof Audio &&
+      !currentAudio.paused
+    );
+    waveformState.rewrittenEl.classList.toggle('audio-playing', ttsPlaying);
+    waveformState.rewrittenEl.classList.toggle('recording-active', waveformState.isRecording);
+    waveformState.rewrittenEl.classList.toggle('recording-playing', recPlaying);
+    waveformState.rewrittenEl.classList.toggle(
+      'comparison-mode',
+      waveformState.activeTrack === 'recording' && waveformState.hasRecording && !waveformState.isRecording
+    );
+  }
 }
 
 function stopWaveformRAF() {
@@ -1895,15 +2053,71 @@ function enforceABLoopIfNeeded() {
   return false;
 }
 
+function sampleLiveMicIntoBins() {
+  if (!waveformState.isRecording || !waveformState.recordAnalyser || !waveformState.recordTimeData || !waveformState.recordLiveBins) {
+    return;
+  }
+  const analyser = waveformState.recordAnalyser;
+  const buf = waveformState.recordTimeData;
+  analyser.getFloatTimeDomainData(buf);
+
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < buf.length; i++) {
+    const a = Math.abs(buf[i]);
+    sumSq += a * a;
+    if (a > peak) peak = a;
+  }
+  const rms = Math.sqrt(sumSq / buf.length);
+  const level = 0.65 * rms + 0.35 * peak;
+
+  // Smooth adaptive reference so wired EarPods inline mics display lively, clear bars
+  if (level > waveformState.recordPeakRef) {
+    waveformState.recordPeakRef = waveformState.recordPeakRef * 0.7 + level * 0.3;
+  } else {
+    waveformState.recordPeakRef = Math.max(0.06, waveformState.recordPeakRef * 0.996);
+  }
+
+  const gate = 0.012;
+  let norm = 0;
+  if (level > gate) {
+    const denom = Math.max(0.04, waveformState.recordPeakRef - gate);
+    norm = Math.pow(Math.min(1, (level - gate) / denom), 0.78);
+  }
+
+  const dur = Math.max(0.1, waveformState.recordMaxDuration || REPEAT_MIN_AUTO_STOP_S);
+  const elapsed = Math.max(0, (performance.now() - waveformState.recordStartTime) / 1000);
+  const ratio = Math.min(1, elapsed / dur);
+  const curIdx = Math.min(
+    waveformState.recordLiveBins.length - 1,
+    Math.floor(ratio * waveformState.recordLiveBins.length)
+  );
+  const startIdx = waveformState.recordLastBinIdx < 0 ? 0 : waveformState.recordLastBinIdx;
+  for (let idx = startIdx; idx <= curIdx; idx++) {
+    if (norm > waveformState.recordLiveBins[idx]) {
+      waveformState.recordLiveBins[idx] = norm;
+    }
+  }
+  waveformState.recordLastBinIdx = curIdx;
+}
+
 function startWaveformRAF() {
   stopWaveformRAF();
   const tick = () => {
     waveformState.rafId = null;
     if (waveformState.sentenceIndex === null) return;
-    enforceABLoopIfNeeded();
+    if (waveformState.isRecording) {
+      sampleLiveMicIntoBins();
+    } else {
+      enforceABLoopIfNeeded();
+    }
     updateWaveformTimeDisplay();
     drawWaveformCanvas();
-    const shouldKeepTicking = waveformState.loading || (currentAudio instanceof Audio && !currentAudio.paused);
+    const shouldKeepTicking = (
+      waveformState.loading ||
+      waveformState.isRecording ||
+      (currentAudio instanceof Audio && !currentAudio.paused)
+    );
     if (shouldKeepTicking) {
       waveformState.rafId = requestAnimationFrame(tick);
     }
@@ -2007,6 +2221,100 @@ function parseWavPcm(arrayBuffer) {
     sampleRate,
     duration: frameCount / sampleRate,
   };
+}
+
+/**
+ * Downsample mono Float32 samples and encode into a universal 16-bit mono RIFF WAV Blob.
+ * Guarantees playback across iOS Safari, macOS Safari, Chrome, and Firefox.
+ */
+function encodeMonoFloat32ToWav(samples, srcSampleRate, targetSampleRate = RECORDING_WAV_SAMPLE_RATE) {
+  let outSamples = samples;
+  let outRate = srcSampleRate;
+
+  if (srcSampleRate > targetSampleRate && samples.length > 0) {
+    const ratio = srcSampleRate / targetSampleRate;
+    const newLen = Math.max(1, Math.round(samples.length / ratio));
+    outSamples = new Float32Array(newLen);
+    for (let i = 0; i < newLen; i++) {
+      const srcPos = i * ratio;
+      const idx0 = Math.floor(srcPos);
+      const idx1 = Math.min(samples.length - 1, idx0 + 1);
+      const frac = srcPos - idx0;
+      outSamples[i] = samples[idx0] * (1 - frac) + samples[idx1] * frac;
+    }
+    outRate = targetSampleRate;
+  }
+
+  const numSamples = outSamples.length;
+  const dataBytes = numSamples * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset, s) => {
+    for (let i = 0; i < s.length; i++) {
+      view.setUint8(offset + i, s.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);           // PCM fmt chunk size
+  view.setUint16(20, 1, true);            // PCM format
+  view.setUint16(22, 1, true);            // mono
+  view.setUint32(24, outRate, true);      // sample rate
+  view.setUint32(28, outRate * 2, true);  // byte rate
+  view.setUint16(32, 2, true);            // block align
+  view.setUint16(34, 16, true);           // bits per sample
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+
+  let offset = 44;
+  for (let i = 0; i < numSamples; i++) {
+    const clamped = Math.max(-1, Math.min(1, outSamples[i]));
+    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7FFF, true);
+    offset += 2;
+  }
+
+  return {
+    wavBlob: new Blob([buffer], { type: 'audio/wav' }),
+    samples: outSamples,
+    sampleRate: outRate,
+    duration: outRate > 0 ? numSamples / outRate : 0,
+  };
+}
+
+async function convertRecordedBlobToWav(rawBlob, fallbackDurationSec = 0) {
+  const buf = await rawBlob.arrayBuffer();
+  const parsedWav = parseWavPcm(buf);
+  if (parsedWav) {
+    return encodeMonoFloat32ToWav(parsedWav.samples, parsedWav.sampleRate);
+  }
+
+  const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
+  if (!AudioCtx) {
+    return {
+      wavBlob: rawBlob,
+      samples: new Float32Array(0),
+      sampleRate: RECORDING_WAV_SAMPLE_RATE,
+      duration: fallbackDurationSec,
+    };
+  }
+  if (!_waveformAudioCtx) {
+    _waveformAudioCtx = new AudioCtx();
+  }
+  const audioBuffer = await _waveformAudioCtx.decodeAudioData(buf.slice(0));
+  const length = audioBuffer.length;
+  const channels = audioBuffer.numberOfChannels || 1;
+  const mono = new Float32Array(length);
+  for (let ch = 0; ch < channels; ch++) {
+    const chData = audioBuffer.getChannelData(ch);
+    for (let i = 0; i < length; i++) {
+      mono[i] += chData[i] / channels;
+    }
+  }
+  return encodeMonoFloat32ToWav(mono, audioBuffer.sampleRate || 48000);
 }
 
 function computeWaveformBinsFromSamples(samples, binCount = WAVEFORM_BIN_COUNT) {
@@ -2113,6 +2421,23 @@ function sampleWaveformBarValues(rawBins, barCount) {
   return smoothed;
 }
 
+/**
+ * Sample rawBins onto a shared real-time bar grid [0..totalSpan] for a track of length trackDuration.
+ * Returns { values: Float32Array(barCount), activeBars: number }.
+ */
+function sampleBarsOnSharedTimeline(rawBins, barCount, trackDuration, totalSpan) {
+  const activeBars = (totalSpan > 0 && trackDuration > 0)
+    ? Math.max(1, Math.min(barCount, Math.round((trackDuration / totalSpan) * barCount)))
+    : 0;
+  if (!rawBins || !rawBins.length || activeBars <= 0) {
+    return { values: new Float32Array(0), activeBars: 0 };
+  }
+  return {
+    values: sampleWaveformBarValues(rawBins, activeBars),
+    activeBars,
+  };
+}
+
 function drawLoopPinBadge(ctx, x, label, cssW) {
   const badgeW = 15;
   const badgeH = 13;
@@ -2141,6 +2466,57 @@ function drawLoopPinBadge(ctx, x, label, cssW) {
   ctx.textBaseline = 'middle';
   ctx.fillText(label, bx + badgeW / 2, by + badgeH / 2 + 0.5);
   ctx.restore();
+}
+
+function drawWaveformPlayhead(ctx, playheadX, cssW, cssH, cy, style = 'gold') {
+  const clampedPlayX = Math.max(2, Math.min(cssW - 2, playheadX));
+  const glowRadius = 26;
+  const glow = ctx.createRadialGradient(clampedPlayX, cy, 1, clampedPlayX, cy, glowRadius);
+
+  if (style === 'recording') {
+    glow.addColorStop(0, 'rgba(244, 106, 106, 0.42)');
+    glow.addColorStop(0.45, 'rgba(229, 57, 53, 0.16)');
+    glow.addColorStop(1, 'rgba(229, 57, 53, 0)');
+  } else if (style === 'ivory') {
+    glow.addColorStop(0, 'rgba(248, 244, 232, 0.36)');
+    glow.addColorStop(0.45, 'rgba(232, 220, 198, 0.14)');
+    glow.addColorStop(1, 'rgba(232, 220, 198, 0)');
+  } else {
+    glow.addColorStop(0, 'rgba(248, 224, 146, 0.36)');
+    glow.addColorStop(0.45, 'rgba(199, 164, 74, 0.14)');
+    glow.addColorStop(1, 'rgba(199, 164, 74, 0)');
+  }
+  ctx.fillStyle = glow;
+  ctx.fillRect(clampedPlayX - glowRadius, 0, glowRadius * 2, cssH);
+
+  const playheadHalf = Math.max(10, (cssH * 0.86) / 2);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2.6;
+  if (style === 'recording') {
+    ctx.shadowColor = 'rgba(244, 106, 106, 0.9)';
+    ctx.strokeStyle = '#ff8a8a';
+  } else if (style === 'ivory') {
+    ctx.shadowColor = 'rgba(248, 244, 232, 0.85)';
+    ctx.strokeStyle = '#f5f1e6';
+  } else {
+    ctx.shadowColor = 'rgba(245, 216, 128, 0.85)';
+    ctx.strokeStyle = '#faebb4';
+  }
+  ctx.shadowBlur = 12;
+  ctx.beginPath();
+  ctx.moveTo(clampedPlayX, cy - playheadHalf);
+  ctx.lineTo(clampedPlayX, cy + playheadHalf);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.lineCap = 'round';
+  ctx.lineWidth = 2.0;
+  ctx.strokeStyle = style === 'recording' ? '#ffd6d6' : (style === 'ivory' ? '#ffffff' : '#fff3ca');
+  ctx.beginPath();
+  ctx.moveTo(clampedPlayX, cy - playheadHalf);
+  ctx.lineTo(clampedPlayX, cy + playheadHalf);
+  ctx.stroke();
 }
 
 function drawWaveformCanvas() {
@@ -2177,26 +2553,7 @@ function drawWaveformCanvas() {
   const minBarH = 2.2;
   const maxBarH = cssH * 0.68;
 
-  const dur = getWaveformDuration();
-  const cur = (currentAudio instanceof Audio && Number.isFinite(currentAudio.currentTime))
-    ? currentAudio.currentTime
-    : 0;
-  const progress = dur > 0 ? Math.min(1, Math.max(0, cur / dur)) : 0;
-  const playheadX = padX + progress * usableW;
-
-  const hasLoopA = waveformState.loopA !== null && dur > 0;
-  const hasLoopB = waveformState.loopB !== null && dur > 0;
-  const abActive = hasActiveABLoop() && dur > 0;
-  const xA = hasLoopA ? (padX + Math.min(1, Math.max(0, waveformState.loopA / dur)) * usableW) : null;
-  const xB = hasLoopB ? (padX + Math.min(1, Math.max(0, waveformState.loopB / dur)) * usableW) : null;
-
-  // Translucent A-B loop range band
-  if (abActive && xA !== null && xB !== null) {
-    ctx.fillStyle = 'rgba(199, 164, 74, 0.11)';
-    ctx.fillRect(xA, 15, Math.max(2, xB - xA), Math.max(8, cssH - 19));
-  }
-
-  if (waveformState.loading || !waveformState.rawBins) {
+  if (waveformState.loading || !waveformState.ttsRawBins) {
     // Subtle pulsing loading dots along the midline
     const pulsePhase = (typeof performance !== 'undefined' ? performance.now() : Date.now()) * 0.005;
     ctx.lineCap = 'round';
@@ -2214,7 +2571,163 @@ function drawWaveformCanvas() {
     return;
   }
 
-  const bars = sampleWaveformBarValues(waveformState.rawBins, barCount);
+  const totalSpan = getCanvasTimelineSpan();
+
+  // --- MODE A: LIVE RECORDING OVER DIMMED ORIGINAL WAVEFORM ---
+  if (waveformState.isRecording) {
+    const origDur = waveformState.ttsDuration || 0;
+    const maxDur = Math.max(0.1, waveformState.recordMaxDuration || totalSpan);
+    const elapsed = Math.max(0, Math.min(maxDur, (performance.now() - waveformState.recordStartTime) / 1000));
+    const sweepX = padX + (elapsed / maxDur) * usableW;
+
+    // 1. Background dimmed original TTS waveform aligned at t=0
+    const origSampled = sampleBarsOnSharedTimeline(waveformState.ttsRawBins, barCount, origDur, maxDur);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = barWidth;
+    for (let i = 0; i < origSampled.activeBars; i++) {
+      const x = padX + i * actualStep;
+      const val = origSampled.values[i];
+      const barH = val > 0 ? Math.max(minBarH, val * maxBarH) : minBarH;
+      const half = Math.max(0.05, (barH - barWidth) / 2);
+      ctx.strokeStyle = val > 0 ? 'rgba(184, 154, 90, 0.24)' : 'rgba(184, 154, 90, 0.14)';
+      ctx.beginPath();
+      ctx.moveTo(x, cy - half);
+      ctx.lineTo(x, cy + half);
+      ctx.stroke();
+    }
+
+    // Subtle dashed reference tick showing where the original sentence ends
+    if (origDur > 0 && origDur < maxDur) {
+      const xOrigEnd = padX + (origDur / maxDur) * usableW;
+      ctx.save();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = 'rgba(199, 164, 74, 0.34)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(xOrigEnd, 8);
+      ctx.lineTo(xOrigEnd, cssH - 8);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 2. Live incoming chalk-ivory voice bars sweeping left-to-right
+    const liveBars = sampleWaveformBarValues(waveformState.recordLiveBins, barCount);
+    const sweptBars = Math.min(barCount, Math.ceil((elapsed / maxDur) * barCount));
+    ctx.lineCap = 'round';
+    ctx.lineWidth = barWidth;
+    for (let i = 0; i < sweptBars; i++) {
+      const x = padX + i * actualStep;
+      const val = liveBars[i];
+      const barH = val > 0 ? Math.max(minBarH, val * maxBarH) : minBarH;
+      const half = Math.max(0.05, (barH - barWidth) / 2);
+      ctx.strokeStyle = val > 0 ? 'rgba(248, 244, 234, 0.92)' : 'rgba(248, 244, 234, 0.35)';
+      ctx.beginPath();
+      ctx.moveTo(x, cy - half);
+      ctx.lineTo(x, cy + half);
+      ctx.stroke();
+    }
+
+    drawWaveformPlayhead(ctx, sweepX, cssW, cssH, cy, 'recording');
+    ctx.restore();
+    return;
+  }
+
+  // --- SHARED PLAYBACK METRICS (TTS OR COMPARISON MODE) ---
+  const cur = (currentAudio instanceof Audio && Number.isFinite(currentAudio.currentTime))
+    ? currentAudio.currentTime
+    : 0;
+  const progress = totalSpan > 0 ? Math.min(1, Math.max(0, cur / totalSpan)) : 0;
+  const playheadX = padX + progress * usableW;
+
+  const hasLoopA = waveformState.loopA !== null && totalSpan > 0;
+  const hasLoopB = waveformState.loopB !== null && totalSpan > 0;
+  const abActive = hasActiveABLoop() && totalSpan > 0;
+  const xA = hasLoopA ? (padX + Math.min(1, Math.max(0, waveformState.loopA / totalSpan)) * usableW) : null;
+  const xB = hasLoopB ? (padX + Math.min(1, Math.max(0, waveformState.loopB / totalSpan)) * usableW) : null;
+
+  if (abActive && xA !== null && xB !== null) {
+    ctx.fillStyle = waveformState.activeTrack === 'recording'
+      ? 'rgba(245, 241, 230, 0.10)'
+      : 'rgba(199, 164, 74, 0.11)';
+    ctx.fillRect(xA, 15, Math.max(2, xB - xA), Math.max(8, cssH - 19));
+  }
+
+  // --- MODE B: LAYERED COMPARISON (CHALK-IVORY USER RECORDING OVER DIMMED GOLD ORIGINAL) ---
+  if (waveformState.activeTrack === 'recording' && waveformState.hasRecording && waveformState.userRawBins) {
+    const origDur = waveformState.ttsDuration || 0;
+    const userDur = (currentAudio instanceof Audio && Number.isFinite(currentAudio.duration) && currentAudio.duration > 0)
+      ? currentAudio.duration
+      : (waveformState.userDuration || 0);
+
+    // 1. Dimmed original TTS waveform underneath (aligned on shared real-time axis)
+    const origSampled = sampleBarsOnSharedTimeline(waveformState.ttsRawBins, barCount, origDur, totalSpan);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = barWidth;
+    for (let i = 0; i < origSampled.activeBars; i++) {
+      const x = padX + i * actualStep;
+      const val = origSampled.values[i];
+      const barH = val > 0 ? Math.max(minBarH, val * maxBarH) : minBarH;
+      const half = Math.max(0.05, (barH - barWidth) / 2);
+      const inLoop = !abActive || (x >= xA - 0.5 && x <= xB + 0.5);
+      if (!inLoop) {
+        ctx.strokeStyle = 'rgba(184, 154, 90, 0.11)';
+      } else {
+        ctx.strokeStyle = val > 0 ? 'rgba(199, 164, 74, 0.25)' : 'rgba(199, 164, 74, 0.13)';
+      }
+      ctx.beginPath();
+      ctx.moveTo(x, cy - half);
+      ctx.lineTo(x, cy + half);
+      ctx.stroke();
+    }
+
+    // 2. Chalk-ivory user recording waveform layered cleanly on top
+    const userSampled = sampleBarsOnSharedTimeline(waveformState.userRawBins, barCount, userDur, totalSpan);
+    for (let i = 0; i < userSampled.activeBars; i++) {
+      const x = padX + i * actualStep;
+      const val = userSampled.values[i];
+      const barH = val > 0 ? Math.max(minBarH, val * maxBarH) : minBarH;
+      const half = Math.max(0.05, (barH - barWidth) / 2);
+      const inLoop = !abActive || (x >= xA - 0.5 && x <= xB + 0.5);
+      if (!inLoop) {
+        ctx.strokeStyle = 'rgba(232, 224, 210, 0.18)';
+      } else if (x <= playheadX) {
+        ctx.strokeStyle = val > 0 ? 'rgba(248, 244, 234, 0.95)' : 'rgba(248, 244, 234, 0.52)';
+      } else {
+        ctx.strokeStyle = val > 0 ? 'rgba(226, 218, 204, 0.46)' : 'rgba(226, 218, 204, 0.26)';
+      }
+      ctx.beginPath();
+      ctx.moveTo(x, cy - half);
+      ctx.lineTo(x, cy + half);
+      ctx.stroke();
+    }
+
+    // A / B loop vertical marker lines & pill badges
+    if (xA !== null) {
+      ctx.strokeStyle = 'rgba(232, 212, 139, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(xA, 14);
+      ctx.lineTo(xA, cssH - 4);
+      ctx.stroke();
+      drawLoopPinBadge(ctx, xA, 'A', cssW);
+    }
+    if (xB !== null) {
+      ctx.strokeStyle = 'rgba(232, 212, 139, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(xB, 14);
+      ctx.lineTo(xB, cssH - 4);
+      ctx.stroke();
+      drawLoopPinBadge(ctx, xB, 'B', cssW);
+    }
+
+    drawWaveformPlayhead(ctx, playheadX, cssW, cssH, cy, 'ivory');
+    ctx.restore();
+    return;
+  }
+
+  // --- MODE C: ORIGINAL TTS WAVEFORM (FULL-BRIGHTNESS GOLD) ---
+  const bars = sampleWaveformBarValues(waveformState.ttsRawBins, barCount);
   ctx.lineCap = 'round';
   ctx.lineWidth = barWidth;
 
@@ -2259,39 +2772,7 @@ function drawWaveformCanvas() {
     drawLoopPinBadge(ctx, xB, 'B', cssW);
   }
 
-  // Soft radial golden aura behind playhead
-  const clampedPlayX = Math.max(2, Math.min(cssW - 2, playheadX));
-  const glowRadius = 26;
-  const glow = ctx.createRadialGradient(clampedPlayX, cy, 1, clampedPlayX, cy, glowRadius);
-  glow.addColorStop(0, 'rgba(248, 224, 146, 0.36)');
-  glow.addColorStop(0.45, 'rgba(199, 164, 74, 0.14)');
-  glow.addColorStop(1, 'rgba(199, 164, 74, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(clampedPlayX - glowRadius, 0, glowRadius * 2, cssH);
-
-  // Glowing vertical playhead bar
-  const playheadHalf = Math.max(10, (cssH * 0.86) / 2);
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 2.6;
-  ctx.shadowColor = 'rgba(245, 216, 128, 0.85)';
-  ctx.shadowBlur = 12;
-  ctx.strokeStyle = '#faebb4';
-  ctx.beginPath();
-  ctx.moveTo(clampedPlayX, cy - playheadHalf);
-  ctx.lineTo(clampedPlayX, cy + playheadHalf);
-  ctx.stroke();
-  ctx.restore();
-
-  // Sharp luminous core pass
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 2.0;
-  ctx.strokeStyle = '#fff3ca';
-  ctx.beginPath();
-  ctx.moveTo(clampedPlayX, cy - playheadHalf);
-  ctx.lineTo(clampedPlayX, cy + playheadHalf);
-  ctx.stroke();
-
+  drawWaveformPlayhead(ctx, playheadX, cssW, cssH, cy, 'gold');
   ctx.restore();
 }
 
@@ -2301,6 +2782,7 @@ function mountWaveformOnBlock(sentenceIdx, text) {
   if (!blockEl) return false;
 
   const rewrittenEl = blockEl.querySelector('.interleaved-rewritten');
+  const repeatBtnEl = blockEl.querySelector('.btn-tts-repeat');
   const timeEl = blockEl.querySelector('.tts-time-display');
   const panelEl = blockEl.querySelector('.tts-waveform-panel');
   const stageEl = panelEl?.querySelector('.tts-waveform-stage') || null;
@@ -2311,6 +2793,7 @@ function mountWaveformOnBlock(sentenceIdx, text) {
   waveformState.text = text;
   waveformState.blockEl = blockEl;
   waveformState.rewrittenEl = rewrittenEl;
+  waveformState.repeatBtnEl = repeatBtnEl;
   waveformState.timeEl = timeEl;
   waveformState.panelEl = panelEl;
   waveformState.stageEl = stageEl;
@@ -2324,12 +2807,16 @@ function mountWaveformOnBlock(sentenceIdx, text) {
   updateWaveformSpeedLabel();
   updateWaveformTimeDisplay();
   attachWaveformResizeObserver(stageEl);
+  syncRepeatButtonUI();
   drawWaveformCanvas();
   return true;
 }
 
 function rebindWaveformDOMAfterRender() {
-  if (waveformState.sentenceIndex === null || !DOM.highlightLayer) return;
+  if (waveformState.sentenceIndex === null || !DOM.highlightLayer) {
+    syncRepeatButtonUI();
+    return;
+  }
   const blockEl = DOM.highlightLayer.querySelector(`.interleaved-block[data-index="${waveformState.sentenceIndex}"]`);
   if (!blockEl) {
     stopCurrentAudio();
@@ -2337,6 +2824,7 @@ function rebindWaveformDOMAfterRender() {
   }
 
   const rewrittenEl = blockEl.querySelector('.interleaved-rewritten');
+  const repeatBtnEl = blockEl.querySelector('.btn-tts-repeat');
   const timeEl = blockEl.querySelector('.tts-time-display');
   const panelEl = blockEl.querySelector('.tts-waveform-panel');
   const stageEl = panelEl?.querySelector('.tts-waveform-stage') || null;
@@ -2345,6 +2833,7 @@ function rebindWaveformDOMAfterRender() {
 
   waveformState.blockEl = blockEl;
   waveformState.rewrittenEl = rewrittenEl;
+  waveformState.repeatBtnEl = repeatBtnEl;
   waveformState.timeEl = timeEl;
   waveformState.panelEl = panelEl;
   waveformState.stageEl = stageEl;
@@ -2356,22 +2845,17 @@ function rebindWaveformDOMAfterRender() {
   blockEl.classList.add('waveform-open');
   if (rewrittenEl) {
     rewrittenEl.classList.toggle('audio-loading', waveformState.loading);
-    const isPlaying = !!(currentAudio instanceof Audio && !currentAudio.paused && !waveformState.loading);
-    rewrittenEl.classList.toggle('audio-playing', isPlaying);
   }
   if (timeEl) timeEl.hidden = false;
   if (panelEl) panelEl.hidden = false;
   updateWaveformSpeedLabel();
   updateWaveformTimeDisplay();
   attachWaveformResizeObserver(stageEl);
+  syncRepeatButtonUI();
   drawWaveformCanvas();
 }
 
-function stopCurrentAudio() {
-  waveformState.requestId++;
-  stopWaveformRAF();
-  disconnectWaveformResizeObserver();
-
+function teardownAudioElementOnly() {
   if (currentAudio) {
     try {
       currentAudio.onended = null;
@@ -2385,15 +2869,86 @@ function stopCurrentAudio() {
       currentAudio._objectUrl = null;
     }
   }
+  currentAudio = null;
+}
+
+function cleanupRecordingHardware() {
+  if (waveformState.recordTimerId !== null) {
+    clearTimeout(waveformState.recordTimerId);
+    waveformState.recordTimerId = null;
+  }
+  if (waveformState.recordSourceNode) {
+    try {
+      waveformState.recordSourceNode.disconnect();
+    } catch (_) {}
+    waveformState.recordSourceNode = null;
+  }
+  if (waveformState.recordAnalyser) {
+    try {
+      waveformState.recordAnalyser.disconnect();
+    } catch (_) {}
+    waveformState.recordAnalyser = null;
+  }
+  if (waveformState.recordAudioCtx) {
+    try {
+      waveformState.recordAudioCtx.close();
+    } catch (_) {}
+    waveformState.recordAudioCtx = null;
+  }
+  if (waveformState.mediaStream) {
+    try {
+      waveformState.mediaStream.getTracks().forEach((t) => t.stop());
+    } catch (_) {}
+    waveformState.mediaStream = null;
+  }
+  waveformState.recordTimeData = null;
+}
+
+function cancelActiveRecording({ restoreUI = true } = {}) {
+  waveformState.recordSessionId++;
+  const mr = waveformState.mediaRecorder;
+  waveformState.mediaRecorder = null;
+  waveformState.isRecording = false;
+  waveformState.recordChunks = [];
+  waveformState.recordLiveBins = null;
+  waveformState.recordLastBinIdx = -1;
+
+  if (mr) {
+    try {
+      mr.ondataavailable = null;
+      mr.onstop = null;
+      mr.onerror = null;
+      if (mr.state !== 'inactive') {
+        mr.stop();
+      }
+    } catch (_) {}
+  }
+  cleanupRecordingHardware();
+
+  if (restoreUI) {
+    stopWaveformRAF();
+    syncRepeatButtonUI();
+    updateWaveformTimeDisplay();
+    drawWaveformCanvas();
+  }
+}
+
+function stopCurrentAudio() {
+  waveformState.requestId++;
+  cancelActiveRecording({ restoreUI: false });
+  stopWaveformRAF();
+  disconnectWaveformResizeObserver();
+  teardownAudioElementOnly();
+
   if (currentAudioElement) {
-    currentAudioElement.classList.remove('audio-playing', 'audio-loading');
+    currentAudioElement.classList.remove('audio-playing', 'audio-loading', 'recording-active', 'recording-playing', 'comparison-mode');
   }
 
   if (waveformState.blockEl) {
     waveformState.blockEl.classList.remove('waveform-open');
   }
   if (waveformState.rewrittenEl) {
-    waveformState.rewrittenEl.classList.remove('audio-playing', 'audio-loading');
+    waveformState.rewrittenEl.classList.remove('audio-playing', 'audio-loading', 'recording-active', 'recording-playing', 'comparison-mode');
   }
   if (waveformState.timeEl) {
     waveformState.timeEl.hidden = true;
@@ -2403,55 +2958,150 @@ function stopCurrentAudio() {
     waveformState.panelEl.hidden = true;
   }
 
-  currentAudio = null;
   currentAudioElement = null;
 
   waveformState.sentenceIndex = null;
   waveformState.text = '';
   waveformState.loading = false;
   waveformState.isReady = false;
-  waveformState.rawBins = null;
-  waveformState.duration = 0;
+  waveformState.activeTrack = 'tts';
+  waveformState.ttsBlob = null;
+  waveformState.ttsRawBins = null;
+  waveformState.ttsDuration = 0;
+  waveformState.userBlob = null;
+  waveformState.userRawBins = null;
+  waveformState.userDuration = 0;
+  waveformState.hasRecording = false;
   waveformState.loopA = null;
   waveformState.loopB = null;
   waveformState.isScrubbing = false;
   waveformState.lastTimeText = '';
   waveformState.blockEl = null;
   waveformState.rewrittenEl = null;
+  waveformState.repeatBtnEl = null;
   waveformState.timeEl = null;
   waveformState.panelEl = null;
   waveformState.stageEl = null;
   waveformState.canvasEl = null;
   waveformState.speedBtnEl = null;
+
+  syncRepeatButtonUI();
+}
+
+function loadActiveTrackAudio(track, { autoPlay = false } = {}) {
+  const blob = track === 'recording' ? waveformState.userBlob : waveformState.ttsBlob;
+  if (!blob) return null;
+
+  const myRequestId = waveformState.requestId;
+  if (waveformState.activeTrack !== track) {
+    waveformState.loopA = null;
+    waveformState.loopB = null;
+  }
+
+  teardownAudioElementOnly();
+  waveformState.activeTrack = track;
+
+  const audioUrl = URL.createObjectURL(blob);
+  const audio = new Audio(audioUrl);
+  audio._objectUrl = audioUrl;
+  audio.playbackRate = waveformState.playbackRate;
+  if ('preservesPitch' in audio) {
+    audio.preservesPitch = true;
+  }
+  currentAudio = audio;
+
+  audio.onloadedmetadata = () => {
+    if (myRequestId !== waveformState.requestId || currentAudio !== audio) return;
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      if (track === 'recording') {
+        waveformState.userDuration = audio.duration;
+      } else {
+        waveformState.ttsDuration = audio.duration;
+      }
+    }
+    updateWaveformTimeDisplay();
+    drawWaveformCanvas();
+  };
+
+  audio.ontimeupdate = () => {
+    if (myRequestId !== waveformState.requestId || currentAudio !== audio) return;
+    enforceABLoopIfNeeded();
+    updateWaveformTimeDisplay();
+    if (audio.paused) {
+      drawWaveformCanvas();
+    }
+  };
+
+  audio.onended = () => {
+    if (myRequestId !== waveformState.requestId || currentAudio !== audio) return;
+    if (hasActiveABLoop()) {
+      audio.currentTime = waveformState.loopA;
+      startActiveAudioPlayback();
+      return;
+    }
+    stopWaveformRAF();
+    syncRepeatButtonUI();
+    updateWaveformTimeDisplay();
+    drawWaveformCanvas();
+  };
+
+  audio.onerror = () => {
+    if (myRequestId !== waveformState.requestId || currentAudio !== audio) return;
+    showToast('Error playing audio.', 'error');
+    stopWaveformRAF();
+    syncRepeatButtonUI();
+  };
+
+  syncRepeatButtonUI();
+  updateWaveformTimeDisplay();
+  drawWaveformCanvas();
+
+  if (autoPlay) {
+    startActiveAudioPlayback();
+  }
+  return audio;
 }
 
 function startActiveAudioPlayback() {
   if (!(currentAudio instanceof Audio)) return;
-  waveformState.rewrittenEl?.classList.add('audio-playing');
-  startWaveformRAF();
   const playPromise = currentAudio.play();
-  if (playPromise && typeof playPromise.catch === 'function') {
-    playPromise.catch((err) => {
+  syncRepeatButtonUI();
+  startWaveformRAF();
+  if (playPromise && typeof playPromise.then === 'function') {
+    playPromise.then(() => {
+      syncRepeatButtonUI();
+      drawWaveformCanvas();
+    }).catch((err) => {
       console.error('Audio play failed:', err);
-      waveformState.rewrittenEl?.classList.remove('audio-playing');
       stopWaveformRAF();
+      syncRepeatButtonUI();
       drawWaveformCanvas();
     });
   }
 }
 
+function pauseActiveAudio() {
+  if (currentAudio instanceof Audio && !currentAudio.paused) {
+    currentAudio.pause();
+  }
+  stopWaveformRAF();
+  syncRepeatButtonUI();
+  updateWaveformTimeDisplay();
+  drawWaveformCanvas();
+}
+
 function toggleWaveformPlayPause() {
+  if (waveformState.isRecording) {
+    stopRepeatRecording(true);
+    return;
+  }
   if (!waveformState.isReady || !(currentAudio instanceof Audio)) return;
   if (!currentAudio.paused) {
-    currentAudio.pause();
-    waveformState.rewrittenEl?.classList.remove('audio-playing');
-    stopWaveformRAF();
-    updateWaveformTimeDisplay();
-    drawWaveformCanvas();
+    pauseActiveAudio();
     return;
   }
 
-  const dur = getWaveformDuration();
+  const dur = getActiveTrackDuration();
   if (hasActiveABLoop()) {
     if (currentAudio.currentTime < waveformState.loopA || currentAudio.currentTime >= waveformState.loopB - 0.02) {
       currentAudio.currentTime = waveformState.loopA;
@@ -2463,8 +3113,9 @@ function toggleWaveformPlayPause() {
 }
 
 function toggleLoopPoint(which) {
+  if (waveformState.isRecording) return;
   if (!waveformState.isReady || !(currentAudio instanceof Audio)) return;
-  const dur = getWaveformDuration();
+  const dur = getActiveTrackDuration();
   if (dur <= 0) return;
 
   const t = Math.max(0, Math.min(dur, currentAudio.currentTime || 0));
@@ -2550,18 +3201,371 @@ function cyclePlaybackSpeed() {
 }
 
 function scrubWaveformToClientX(clientX) {
+  if (waveformState.isRecording) return;
   if (!waveformState.isReady || !(currentAudio instanceof Audio) || !waveformState.stageEl) return;
-  const dur = getWaveformDuration();
-  if (dur <= 0) return;
+  const trackDur = getActiveTrackDuration();
+  const totalSpan = getCanvasTimelineSpan();
+  if (trackDur <= 0 || totalSpan <= 0) return;
 
   const rect = waveformState.stageEl.getBoundingClientRect();
   const width = rect.width || waveformState.stageEl.clientWidth || 1;
   const padX = 4;
   const usableW = Math.max(1, width - padX * 2);
   const ratio = Math.min(1, Math.max(0, (clientX - rect.left - padX) / usableW));
-  currentAudio.currentTime = ratio * dur;
+  currentAudio.currentTime = Math.min(trackDur, Math.max(0, ratio * totalSpan));
   updateWaveformTimeDisplay();
   drawWaveformCanvas();
+}
+
+/**
+ * Hydrate any existing user shadowing recording for the active sentence from IndexedDB & SQLite server.
+ */
+async function loadSavedRecordingForActiveSentence(requestId, text) {
+  const cleanText = (text || '').trim();
+  if (!cleanText || requestId !== waveformState.requestId) return;
+
+  const recKey = getRecordingCacheKey(cleanText);
+
+  // 1. Instant local IndexedDB hydration if available
+  try {
+    await audioCache.waitReady();
+    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+    if (audioCache.has(recKey)) {
+      const localBlob = audioCache.get(recKey);
+      const decoded = await decodeAudioWaveform(localBlob, WAVEFORM_BIN_COUNT);
+      if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+      waveformState.userBlob = localBlob;
+      waveformState.userRawBins = decoded.bins;
+      waveformState.userDuration = decoded.duration || 0;
+      waveformState.hasRecording = true;
+      syncRepeatButtonUI();
+      if (waveformState.activeTrack === 'recording') {
+        drawWaveformCanvas();
+      }
+    }
+  } catch (err) {
+    console.warn('Local recording cache decode failed:', err);
+  }
+
+  // 2. Sync with SQLite backend so recordings persist seamlessly across devices
+  try {
+    const res = await apiFetch('/api/recordings/fetch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: cleanText }),
+    });
+    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+
+    if (res.status === 204) {
+      return;
+    }
+    if (!res.ok) return;
+
+    const serverBlob = await res.blob();
+    if (!serverBlob || serverBlob.size === 0) return;
+    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+
+    const headerDur = parseFloat(res.headers.get('X-Recording-Duration') || '0');
+    const decoded = await decodeAudioWaveform(serverBlob, WAVEFORM_BIN_COUNT);
+    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+
+    audioCache.set(recKey, serverBlob);
+    waveformState.userBlob = serverBlob;
+    waveformState.userRawBins = decoded.bins;
+    waveformState.userDuration = decoded.duration > 0 ? decoded.duration : (Number.isFinite(headerDur) ? headerDur : 0);
+    waveformState.hasRecording = true;
+
+    syncRepeatButtonUI();
+    if (waveformState.activeTrack === 'recording') {
+      loadActiveTrackAudio('recording', { autoPlay: false });
+    }
+  } catch (err) {
+    if (err?.isSessionExpired) return;
+    console.warn('Failed to fetch saved recording from server:', err);
+  }
+}
+
+async function uploadRecordingToServer(sentenceText, wavBlob, durationSec) {
+  const cleanText = (sentenceText || '').trim();
+  if (!cleanText || !wavBlob || !AppState.authenticated) return;
+  try {
+    const res = await apiFetch('/api/recordings', {
+      method: 'PUT',
+      headers: {
+        'Content-Type': wavBlob.type || 'audio/wav',
+        'X-Sentence-Text-B64': utf8ToBase64(cleanText),
+        'X-Recording-Duration': String(Number.isFinite(durationSec) ? durationSec.toFixed(3) : '0'),
+      },
+      body: wavBlob,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+  } catch (err) {
+    if (err?.isSessionExpired) return;
+    console.warn('Recording cloud sync failed:', err);
+    showToast('Saved locally, but cloud sync failed.', 'warning');
+  }
+}
+
+function selectRecordingMimeType() {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  for (const mime of candidates) {
+    if (MediaRecorder.isTypeSupported(mime)) {
+      return mime;
+    }
+  }
+  return '';
+}
+
+/**
+ * Start microphone recording tuned for wired Apple EarPods, drawing live voice bars over
+ * the dimmed original TTS waveform and auto-stopping after max(4s, orig * 1.3 + 1.5s).
+ */
+async function startRepeatRecording(sentenceIdx) {
+  if (!AppState.inRewriteMode || AppState.inRecallMode) return;
+  if (waveformState.sentenceIndex !== sentenceIdx || !waveformState.isReady || waveformState.loading) {
+    return;
+  }
+  if (waveformState.isRecording) return;
+
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    showToast('Microphone recording is not supported in this browser.', 'error');
+    return;
+  }
+  if (typeof MediaRecorder === 'undefined') {
+    showToast('Audio recording is not supported in this browser.', 'error');
+    return;
+  }
+
+  // Record in silence: pause any active audio playback first
+  pauseActiveAudio();
+  clearABLoop();
+
+  const myRequestId = waveformState.requestId;
+  const mySessionId = ++waveformState.recordSessionId;
+
+  // Tuned for wired Apple EarPods inline mic: disable aggressive echo cancellation and
+  // automatic gain pumping that can clip or muffle wired mics, keeping light noise suppression.
+  let stream = null;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        autoGainControl: false,
+        noiseSuppression: true,
+        channelCount: 1,
+      },
+    });
+  } catch (firstErr) {
+    if (firstErr?.name === 'OverconstrainedError' || firstErr?.name === 'TypeError') {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      } catch (fallbackErr) {
+        showToast('Microphone access denied or unavailable.', 'error');
+        return;
+      }
+    } else {
+      console.warn('Microphone access failed:', firstErr);
+      showToast('Allow microphone access to use Repeat shadowing.', 'error');
+      return;
+    }
+  }
+
+  if (myRequestId !== waveformState.requestId || mySessionId !== waveformState.recordSessionId) {
+    stream.getTracks().forEach((t) => t.stop());
+    return;
+  }
+
+  const maxDur = computeRepeatAutoStopSeconds(waveformState.ttsDuration);
+  waveformState.mediaStream = stream;
+  waveformState.recordChunks = [];
+  waveformState.recordMaxDuration = maxDur;
+  waveformState.recordStartTime = performance.now();
+  waveformState.recordLiveBins = new Float32Array(WAVEFORM_BIN_COUNT);
+  waveformState.recordLastBinIdx = -1;
+  waveformState.recordPeakRef = 0.08;
+  waveformState.isRecording = true;
+
+  // Tap stream into AnalyserNode for real-time voice bars
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtx) {
+      const recCtx = new AudioCtx();
+      const source = recCtx.createMediaStreamSource(stream);
+      const analyser = recCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.25;
+      source.connect(analyser);
+      waveformState.recordAudioCtx = recCtx;
+      waveformState.recordSourceNode = source;
+      waveformState.recordAnalyser = analyser;
+      waveformState.recordTimeData = new Float32Array(analyser.fftSize);
+    }
+  } catch (ctxErr) {
+    console.warn('Live waveform analyser setup failed:', ctxErr);
+  }
+
+  const mimeType = selectRecordingMimeType();
+  let recorder;
+  try {
+    recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+  } catch (mrErr) {
+    console.error('MediaRecorder init failed:', mrErr);
+    cancelActiveRecording({ restoreUI: true });
+    showToast('Could not start audio recorder.', 'error');
+    return;
+  }
+
+  waveformState.mediaRecorder = recorder;
+  const capturedText = waveformState.text;
+
+  recorder.ondataavailable = (ev) => {
+    if (mySessionId !== waveformState.recordSessionId) return;
+    if (ev.data && ev.data.size > 0) {
+      waveformState.recordChunks.push(ev.data);
+    }
+  };
+
+  recorder.onerror = (ev) => {
+    if (mySessionId !== waveformState.recordSessionId) return;
+    console.error('MediaRecorder error:', ev?.error || ev);
+    cancelActiveRecording({ restoreUI: true });
+    showToast('Recording interrupted. Try again.', 'error');
+  };
+
+  recorder.onstop = async () => {
+    if (mySessionId !== waveformState.recordSessionId) return;
+    const elapsedSec = Math.max(0.1, (performance.now() - waveformState.recordStartTime) / 1000);
+    const chunks = waveformState.recordChunks.slice();
+    const recMime = recorder.mimeType || mimeType || 'audio/webm';
+
+    waveformState.mediaRecorder = null;
+    waveformState.isRecording = false;
+    waveformState.recordChunks = [];
+    waveformState.recordLiveBins = null;
+    waveformState.recordLastBinIdx = -1;
+    cleanupRecordingHardware();
+    stopWaveformRAF();
+
+    if (myRequestId !== waveformState.requestId || chunks.length === 0) {
+      syncRepeatButtonUI();
+      updateWaveformTimeDisplay();
+      drawWaveformCanvas();
+      return;
+    }
+
+    const rawBlob = new Blob(chunks, { type: recMime });
+    let finalBlob = rawBlob;
+    let finalBins = null;
+    let finalDuration = elapsedSec;
+
+    try {
+      const converted = await convertRecordedBlobToWav(rawBlob, elapsedSec);
+      finalBlob = converted.wavBlob;
+      finalDuration = converted.duration > 0 ? converted.duration : elapsedSec;
+      finalBins = converted.samples.length > 0
+        ? computeWaveformBinsFromSamples(converted.samples, WAVEFORM_BIN_COUNT)
+        : (await decodeAudioWaveform(finalBlob, WAVEFORM_BIN_COUNT)).bins;
+    } catch (convErr) {
+      console.warn('WAV conversion fallback:', convErr);
+      try {
+        const decoded = await decodeAudioWaveform(rawBlob, WAVEFORM_BIN_COUNT);
+        finalBins = decoded.bins;
+        if (decoded.duration > 0) finalDuration = decoded.duration;
+      } catch (_) {
+        finalBins = new Float32Array(WAVEFORM_BIN_COUNT);
+      }
+    }
+
+    if (myRequestId !== waveformState.requestId) return;
+
+    const recKey = getRecordingCacheKey(capturedText);
+    audioCache.set(recKey, finalBlob);
+
+    waveformState.userBlob = finalBlob;
+    waveformState.userRawBins = finalBins;
+    waveformState.userDuration = finalDuration;
+    waveformState.hasRecording = true;
+
+    // Stay paused at 0:00 with the layered comparison waveform ready on screen
+    loadActiveTrackAudio('recording', { autoPlay: false });
+    uploadRecordingToServer(capturedText, finalBlob, finalDuration);
+  };
+
+  recorder.start(100);
+  syncRepeatButtonUI();
+  updateWaveformTimeDisplay();
+  startWaveformRAF();
+
+  waveformState.recordTimerId = setTimeout(() => {
+    if (mySessionId === waveformState.recordSessionId && waveformState.isRecording) {
+      stopRepeatRecording(true);
+    }
+  }, Math.round(maxDur * 1000));
+}
+
+function stopRepeatRecording(save = true) {
+  if (!waveformState.isRecording) return;
+  if (!save) {
+    cancelActiveRecording({ restoreUI: true });
+    return;
+  }
+  if (waveformState.recordTimerId !== null) {
+    clearTimeout(waveformState.recordTimerId);
+    waveformState.recordTimerId = null;
+  }
+  const mr = waveformState.mediaRecorder;
+  if (mr && mr.state !== 'inactive') {
+    try {
+      mr.stop();
+    } catch (_) {
+      cancelActiveRecording({ restoreUI: true });
+    }
+  } else {
+    cancelActiveRecording({ restoreUI: true });
+  }
+}
+
+function handleRepeatShortClick(sentenceIdx) {
+  if (!AppState.inRewriteMode || AppState.inRecallMode) return;
+  if (waveformState.sentenceIndex !== sentenceIdx || !waveformState.isReady || waveformState.loading) {
+    return;
+  }
+
+  if (waveformState.isRecording) {
+    stopRepeatRecording(true);
+    return;
+  }
+
+  if (!waveformState.hasRecording) {
+    startRepeatRecording(sentenceIdx);
+    return;
+  }
+
+  // Has a saved recording: switch to comparison playback mode or toggle play/pause
+  if (waveformState.activeTrack !== 'recording') {
+    loadActiveTrackAudio('recording', { autoPlay: true });
+    return;
+  }
+  toggleWaveformPlayPause();
+}
+
+function handleRepeatLongPress(sentenceIdx) {
+  if (!AppState.inRewriteMode || AppState.inRecallMode) return;
+  if (waveformState.sentenceIndex !== sentenceIdx || !waveformState.isReady || waveformState.loading) {
+    return;
+  }
+  if (waveformState.isRecording) return;
+  startRepeatRecording(sentenceIdx);
 }
 
 // Pre-warm Web Speech API voices to ensure they are loaded when needed
@@ -2588,9 +3592,18 @@ async function playTTS(text, element, sentenceIdx = null) {
     }
   }
 
-  // If this sentence's waveform is already open, keep it open and toggle play/pause
+  // If this sentence's waveform is already open:
   if (sentenceIdx !== null && !Number.isNaN(sentenceIdx) && waveformState.sentenceIndex === sentenceIdx) {
     if (waveformState.loading) return;
+    if (waveformState.isRecording) {
+      cancelActiveRecording({ restoreUI: false });
+      loadActiveTrackAudio('tts', { autoPlay: true });
+      return;
+    }
+    if (waveformState.activeTrack !== 'tts') {
+      loadActiveTrackAudio('tts', { autoPlay: true });
+      return;
+    }
     if (currentAudio instanceof Audio) {
       toggleWaveformPlayPause();
       return;
@@ -2615,14 +3628,13 @@ async function playTTS(text, element, sentenceIdx = null) {
   currentAudioElement = element;
   waveformState.loading = true;
   waveformState.isReady = false;
+  waveformState.activeTrack = 'tts';
   element.classList.add('audio-loading');
 
   if (sentenceIdx !== null && !Number.isNaN(sentenceIdx)) {
     mountWaveformOnBlock(sentenceIdx, text);
     startWaveformRAF();
   }
-
-  let audioUrl = null;
 
   try {
     await audioCache.waitReady();
@@ -2671,75 +3683,23 @@ async function playTTS(text, element, sentenceIdx = null) {
 
     if (myRequestId !== waveformState.requestId) return;
 
-    waveformState.rawBins = decoded.bins;
-    waveformState.duration = decoded.duration || 0;
+    waveformState.ttsBlob = blob;
+    waveformState.ttsRawBins = decoded.bins;
+    waveformState.ttsDuration = decoded.duration || 0;
     waveformState.loading = false;
     waveformState.isReady = true;
 
     const targetEl = waveformState.rewrittenEl || element;
     currentAudioElement = targetEl;
     targetEl.classList.remove('audio-loading');
-    targetEl.classList.add('audio-playing');
 
-    audioUrl = URL.createObjectURL(blob);
-    const audio = new Audio(audioUrl);
-    audio._objectUrl = audioUrl;
-    audio.playbackRate = waveformState.playbackRate;
-    if ('preservesPitch' in audio) {
-      audio.preservesPitch = true;
-    }
-    currentAudio = audio;
-
-    audio.onloadedmetadata = () => {
-      if (myRequestId !== waveformState.requestId) return;
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
-        waveformState.duration = audio.duration;
-      }
-      updateWaveformTimeDisplay();
-      drawWaveformCanvas();
-    };
-
-    audio.ontimeupdate = () => {
-      if (myRequestId !== waveformState.requestId) return;
-      enforceABLoopIfNeeded();
-      updateWaveformTimeDisplay();
-      if (audio.paused) {
-        drawWaveformCanvas();
-      }
-    };
-
-    audio.onended = () => {
-      if (myRequestId !== waveformState.requestId) return;
-      if (hasActiveABLoop()) {
-        audio.currentTime = waveformState.loopA;
-        startActiveAudioPlayback();
-        return;
-      }
-      // Keep the waveform open so user can replay, scrub, or set A-B loop points
-      (waveformState.rewrittenEl || targetEl).classList.remove('audio-playing');
-      stopWaveformRAF();
-      updateWaveformTimeDisplay();
-      drawWaveformCanvas();
-    };
-
-    audio.onerror = () => {
-      if (myRequestId !== waveformState.requestId) return;
-      showToast('Error playing audio.', 'error');
-      stopCurrentAudio();
-    };
-
-    updateWaveformTimeDisplay();
-    drawWaveformCanvas();
-    startWaveformRAF();
-    await audio.play();
+    loadActiveTrackAudio('tts', { autoPlay: true });
+    loadSavedRecordingForActiveSentence(myRequestId, text);
 
   } catch (err) {
     if (myRequestId !== waveformState.requestId) return;
     console.error('TTS playback failed:', err);
     showToast(err.message || 'Voice synthesis failed.', 'error');
-    if (audioUrl) {
-      URL.revokeObjectURL(audioUrl);
-    }
     stopCurrentAudio();
   }
 }
@@ -3708,6 +4668,56 @@ function applyAllFixes() {
   }
 }
 
+async function writeTextToClipboard(textToCopy) {
+  let copied = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(textToCopy);
+      copied = true;
+    }
+  } catch (err) {
+    console.warn('Clipboard API failed, trying fallback:', err);
+  }
+
+  if (!copied) {
+    try {
+      const temp = document.createElement('textarea');
+      temp.value = textToCopy;
+      temp.setAttribute('readonly', '');
+      temp.style.position = 'fixed';
+      temp.style.opacity = '0';
+      document.body.appendChild(temp);
+      temp.select();
+      copied = document.execCommand('copy');
+      temp.remove();
+    } catch (err) {
+      console.error('Fallback copy failed:', err);
+    }
+  }
+  return copied;
+}
+
+async function copyRewrittenSentence(text, btnEl) {
+  const clean = (text || '').trim();
+  if (!clean) {
+    showToast('Nothing to copy yet, partner.', 'info');
+    return;
+  }
+  const copied = await writeTextToClipboard(clean);
+  if (!copied) {
+    showToast('Could not copy to clipboard.', 'error');
+    return;
+  }
+  if (btnEl) {
+    btnEl.classList.add('copied');
+    clearTimeout(btnEl._copyTimer);
+    btnEl._copyTimer = setTimeout(() => {
+      btnEl.classList.remove('copied');
+    }, 1500);
+  }
+  showToast('Sentence copied to clipboard.', 'success');
+}
+
 let _copyFeedbackTimer = null;
 
 /**
@@ -3768,32 +4778,7 @@ async function copyCurrentText() {
     return;
   }
 
-  let copied = false;
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-      await navigator.clipboard.writeText(textToCopy);
-      copied = true;
-    }
-  } catch (err) {
-    console.warn('Clipboard API failed, trying fallback:', err);
-  }
-
-  if (!copied) {
-    try {
-      const temp = document.createElement('textarea');
-      temp.value = textToCopy;
-      temp.setAttribute('readonly', '');
-      temp.style.position = 'fixed';
-      temp.style.opacity = '0';
-      document.body.appendChild(temp);
-      temp.select();
-      copied = document.execCommand('copy');
-      temp.remove();
-    } catch (err) {
-      console.error('Fallback copy failed:', err);
-    }
-  }
-
+  const copied = await writeTextToClipboard(textToCopy);
   if (!copied) {
     showToast('Could not copy to clipboard.', 'error');
     return;
@@ -4800,7 +5785,9 @@ function setupEventListeners() {
     if (
       e.target.closest('.mark-applied-fix') ||
       e.target.closest('mark[data-error-index]') ||
+      e.target.closest('.btn-sentence-copy') ||
       e.target.closest('.btn-tts-play') ||
+      e.target.closest('.btn-tts-repeat') ||
       e.target.closest('.tts-waveform-panel')
     ) {
       const blockEl = e.target.closest('.interleaved-block');
@@ -4823,6 +5810,117 @@ function setupEventListeners() {
         activateRewriteBlock(idx, true);
       }
     }
+  });
+
+  // --- Delegated Long-Press for Repeat button (hold 800ms to re-record) ---
+  let _repeatHoldRaf = null;
+  let _repeatHoldStart = null;
+  let _repeatHoldBtn = null;
+  let _repeatHoldIdx = null;
+  let _repeatHoldTriggered = false;
+  let _repeatSuppressNextClick = false;
+
+  const cancelRepeatHold = (triggerTapOnTouchEnd = false, ev = null) => {
+    const btn = _repeatHoldBtn;
+    const idx = _repeatHoldIdx;
+    const wasTriggered = _repeatHoldTriggered;
+
+    if (_repeatHoldRaf !== null) {
+      cancelAnimationFrame(_repeatHoldRaf);
+      _repeatHoldRaf = null;
+    }
+    _repeatHoldStart = null;
+    _repeatHoldBtn = null;
+    _repeatHoldIdx = null;
+    _repeatHoldTriggered = false;
+
+    if (btn) {
+      btn.classList.remove('btn--holding');
+      if (!wasTriggered) {
+        btn.style.setProperty('--hold-progress', '0');
+        if (triggerTapOnTouchEnd && idx !== null && !btn.disabled) {
+          if (ev) ev.preventDefault();
+          _repeatSuppressNextClick = true;
+          activateRewriteBlock(idx, false);
+          handleRepeatShortClick(idx);
+          setTimeout(() => { _repeatSuppressNextClick = false; }, 350);
+        }
+      }
+    }
+  };
+
+  const stepRepeatHold = (timestamp) => {
+    if (!_repeatHoldBtn) return;
+    if (!_repeatHoldStart) _repeatHoldStart = timestamp;
+    const elapsed = timestamp - _repeatHoldStart;
+    const progress = Math.min(elapsed / REPEAT_HOLD_DURATION_MS, 1);
+    _repeatHoldBtn.style.setProperty('--hold-progress', String(progress));
+
+    if (progress < 1) {
+      _repeatHoldRaf = requestAnimationFrame(stepRepeatHold);
+    } else {
+      const btn = _repeatHoldBtn;
+      const idx = _repeatHoldIdx;
+      _repeatHoldTriggered = true;
+      _repeatSuppressNextClick = true;
+      _repeatHoldRaf = null;
+      _repeatHoldStart = null;
+      _repeatHoldBtn = null;
+      _repeatHoldIdx = null;
+
+      btn.classList.remove('btn--holding');
+      btn.classList.add('btn--fulfilled');
+      setTimeout(() => {
+        btn.classList.remove('btn--fulfilled');
+        btn.style.setProperty('--hold-progress', '0');
+      }, 300);
+      setTimeout(() => { _repeatSuppressNextClick = false; }, 400);
+
+      if (idx !== null) {
+        activateRewriteBlock(idx, false);
+        handleRepeatLongPress(idx);
+      }
+    }
+  };
+
+  const startRepeatHold = (e) => {
+    if (e.type === 'mousedown' && e.button !== 0) return;
+    const btn = e.target.closest('.btn-tts-repeat');
+    if (!btn || btn.disabled || !AppState.inRewriteMode || AppState.inRecallMode) return;
+    const blockEl = btn.closest('.interleaved-block');
+    if (!blockEl) return;
+    const idx = parseInt(blockEl.getAttribute('data-index'), 10);
+    if (Number.isNaN(idx) || waveformState.sentenceIndex !== idx) return;
+
+    // Only engage hold-to-re-record when a recording already exists and we are not recording
+    if (waveformState.isRecording || !waveformState.hasRecording) return;
+
+    cancelRepeatHold(false);
+    _repeatHoldBtn = btn;
+    _repeatHoldIdx = idx;
+    _repeatHoldTriggered = false;
+    _repeatHoldStart = null;
+    btn.classList.add('btn--holding');
+    btn.classList.remove('btn--fulfilled');
+    _repeatHoldRaf = requestAnimationFrame(stepRepeatHold);
+  };
+
+  DOM.highlightLayer?.addEventListener('mousedown', startRepeatHold);
+  DOM.highlightLayer?.addEventListener('touchstart', startRepeatHold, { passive: true });
+  document.addEventListener('mouseup', () => { if (_repeatHoldBtn) cancelRepeatHold(false); });
+  DOM.highlightLayer?.addEventListener('touchend', (e) => {
+    if (_repeatHoldBtn) cancelRepeatHold(true, e);
+  });
+  DOM.highlightLayer?.addEventListener('mouseout', (e) => {
+    if (!_repeatHoldBtn) return;
+    if (e.target === _repeatHoldBtn || _repeatHoldBtn.contains(e.target)) {
+      if (!e.relatedTarget || !_repeatHoldBtn.contains(e.relatedTarget)) {
+        cancelRepeatHold(false);
+      }
+    }
+  });
+  DOM.highlightLayer?.addEventListener('touchcancel', () => {
+    if (_repeatHoldBtn) cancelRepeatHold(false);
   });
 
   // --- Waveform pointer scrubbing ---
@@ -4970,6 +6068,45 @@ function setupEventListeners() {
       return;
     }
 
+    // Clicked the per-sentence Copy button left of the speaker icon
+    const copySentenceBtn = e.target.closest('.btn-sentence-copy');
+    if (copySentenceBtn) {
+      e.stopPropagation();
+      const blockEl = copySentenceBtn.closest('.interleaved-block');
+      const rewrittenEl = copySentenceBtn.closest('.interleaved-rewritten');
+      let text = '';
+      if (blockEl) {
+        const idx = parseInt(blockEl.getAttribute('data-index'), 10);
+        text = (AppState.rewriteSentences[idx]?.rewritten || '').trim();
+      }
+      if (!text && rewrittenEl) {
+        const textEl = rewrittenEl.querySelector('.interleaved-rewritten-text') || rewrittenEl;
+        text = textEl.textContent.trim();
+      }
+      if (text) {
+        copyRewrittenSentence(text, copySentenceBtn);
+      }
+      return;
+    }
+
+    // Clicked the Repeat shadowing button right of the speaker icon
+    const repeatBtn = e.target.closest('.btn-tts-repeat');
+    if (repeatBtn) {
+      e.stopPropagation();
+      if (_repeatSuppressNextClick) {
+        _repeatSuppressNextClick = false;
+        return;
+      }
+      if (repeatBtn.disabled) return;
+      const blockEl = repeatBtn.closest('.interleaved-block');
+      if (blockEl) {
+        const idx = parseInt(blockEl.getAttribute('data-index'), 10);
+        activateRewriteBlock(idx, false);
+        handleRepeatShortClick(idx);
+      }
+      return;
+    }
+
     // Clicked the explicit TTS speaker button inside a rewritten sentence
     const ttsBtn = e.target.closest('.btn-tts-play');
     if (ttsBtn) {
@@ -5033,7 +6170,7 @@ function setupEventListeners() {
   document.addEventListener('keydown', (e) => {
     if (!AppState.authenticated || !AppState.inRewriteMode) return;
     if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
-    if (!(currentAudio instanceof Audio)) return;
+    if (!waveformState.isRecording && !(currentAudio instanceof Audio)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) {
       return;
@@ -5066,7 +6203,7 @@ function setupEventListeners() {
   document.addEventListener('keyup', (e) => {
     if (!AppState.authenticated || !AppState.inRewriteMode) return;
     if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
-    if (!(currentAudio instanceof Audio)) return;
+    if (!waveformState.isRecording && !(currentAudio instanceof Audio)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) {
       return;

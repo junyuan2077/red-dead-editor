@@ -11,9 +11,10 @@ Red Dead Editor is a single-page web application (SPA) paired with a FastAPI bac
    - Highlights issues with color-coded underlines and syncs active sidebar cards as you move the caret.
    - Supports one-click **Apply Fix**, **Apply All**, and **Dismiss** controls with undo support.
 
-2. **Rewrite (Interleaved Comparison & Memory Recall)**
+2. **Rewrite (Interleaved Comparison, Shadowing & Memory Recall)**
    - Provides sentence-by-sentence rewrites with explanations of each improvement.
    - Displays an interleaved original vs. rewritten comparison view while keeping your underlying draft intact.
+   - Each rewritten sentence includes inline **Copy**, **Listen (Speaker)**, and **Repeat (Shadowing)** controls.
    - Includes **Recall Mode** to practice writing rewritten sentences from memory line by line (`Enter` to grade, press `Enter` twice on an empty line to reveal), with word-level diff grading and a live accuracy/mistake tally in the sidebar.
 
 3. **Hone (Narrative Polish & Commentary)**
@@ -21,10 +22,12 @@ Red Dead Editor is a single-page web application (SPA) paired with a FastAPI bac
    - Lists key stylistic upgrades (`improvements`) in the sidebar explaining how imagery, word choice, and rhythm were elevated.
    - Includes mode-aware **Copy Text** and read-only view indicators.
 
-4. **Text-to-Speech (Gemini TTS, Waveform & A-B Shadowing)**
+4. **Text-to-Speech & Repeat Shadowing (Gemini TTS, Waveform Comparison & A-B Looping)**
    - Synthesizes expressive old-world narration via **Gemini 3.8 Flash TTS** (`Leda` voice) with style steering.
-   - Includes an inline **waveform scrubber**, playback speed selector (`0.5x`–`1.5x`), and **A-B loop shadowing** shortcuts (`Space` play/pause, `A`/`B` set loop bounds, `X` clear loop).
-   - Caches generated audio across three tiers: browser IndexedDB (`rdo_audio_cache`), server in-memory LRU (`TTS_CACHE_MAX_ITEMS`), and persistent global SQLite storage (`tts_cache` in `data/rde.sqlite3`) so any sentence only hits the Gemini TTS API once.
+   - Includes an inline **waveform scrubber**, playback speed selector (`0.5x`–`1.5x`), and **A-B loop shadowing** shortcuts (`Space` play/pause or stop recording, `A`/`B` set loop bounds, `X` clear loop).
+   - **Repeat Shadowing Recorder**: Enabled once a sentence's original TTS waveform is loaded. Records in silence with wired-earbud-friendly mic settings (`noiseSuppression` on, aggressive `echoCancellation`/`autoGainControl` off), streams live voice bars over the dimmed original waveform, and auto-stops at `max(4s, 1.3× original + 1.5s)` (or earlier on click).
+   - **Layered Waveform Comparison**: Clicking Repeat plays back your take in chalk-ivory layered over the dimmed gold original on a shared real-time axis (with scrubbing, speed, and A-B looping on both tracks). Long-press Repeat (`800ms`) to re-record; each sentence stores 0 or 1 take encoded as universal 16 kHz WAV and synced per user in SQLite (`user_recordings`) plus browser IndexedDB.
+   - Caches generated TTS audio across three tiers: browser IndexedDB (`rdo_audio_cache`), server in-memory LRU (`TTS_CACHE_MAX_ITEMS`), and persistent global SQLite storage (`tts_cache` in `data/rde.sqlite3`) so any sentence only hits the Gemini TTS API once.
 
 5. **Invite-Only Accounts & Cloud Persistence**
    - Supports invite-only username login backed by `HttpOnly` session cookies and SQLite cloud storage (`storage.py`).
@@ -113,10 +116,10 @@ Open your browser and navigate to `http://127.0.0.1:8000` to start writing.
 │   ├── style.css         # Immersive Western stylesheets
 │   └── app.js            # Core UI state, editor, Recall grading, waveform & audio cache
 ├── scripts/              # Asset optimization & helper scripts
-├── tests/                # Unit tests (e.g., TTS SQLite persistence)
+├── tests/                # Unit tests (TTS & user recording SQLite persistence)
 ├── main.py               # FastAPI server, auth, rate limiting & API routes
 ├── gemini_bridge.py      # Google Gemini API connector (Evaluate/Rewrite/Hone/TTS)
-├── storage.py            # SQLite persistence for users, sessions, entries & TTS cache
+├── storage.py            # SQLite persistence for users, sessions, entries, TTS & recordings
 ├── manage_users.py       # CLI for managing invite-only user accounts
 ├── launch.py             # Launcher script for the application
 ├── requirements.txt      # Python dependencies

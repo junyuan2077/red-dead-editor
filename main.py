@@ -12,6 +12,7 @@ Serves:
 
 from __future__ import annotations
 
+import base64
 from collections import OrderedDict, deque
 import json
 import logging
@@ -53,6 +54,7 @@ _rate_limit_lock = threading.Lock()
 SESSION_COOKIE_NAME: str = "rde_session"
 SESSION_MAX_AGE: int = 90 * 86400
 _MAX_STATE_BODY_BYTES: int = 2 * 1024 * 1024
+_MAX_RECORDING_BODY_BYTES: int = 5 * 1024 * 1024
 
 _LOGIN_MAX_FAILURES: int = 8
 _LOGIN_WINDOW_S: float = 300.0
@@ -126,6 +128,11 @@ async def api_guard_and_timing(request: Request, call_next):
         if content_len and content_len.isdigit() and int(content_len) > _MAX_STATE_BODY_BYTES:
             return JSONResponse(status_code=413, content={"detail": "State payload too large."})
 
+    if path == "/api/recordings" and request.method == "PUT":
+        content_len = request.headers.get("content-length")
+        if content_len and content_len.isdigit() and int(content_len) > _MAX_RECORDING_BODY_BYTES:
+            return JSONResponse(status_code=413, content={"detail": "Recording payload too large."})
+
     if path.startswith("/api/"):
         t0 = time.perf_counter()
         response = await call_next(request)
@@ -173,6 +180,11 @@ class HoneRequest(BaseModel):
 
 class TTSRequest(BaseModel):
     """Body for POST /api/tts."""
+    text: str = Field(..., max_length=8000)
+
+
+class RecordingLookupRequest(BaseModel):
+    """Body for POST /api/recordings/fetch and DELETE /api/recordings."""
     text: str = Field(..., max_length=8000)
 
 
@@ -516,6 +528,95 @@ def text_to_speech(req: TTSRequest, user: dict = Depends(require_user)) -> Respo
     _put_tts_memory_cache(cache_key, wav_bytes, media_type)
 
     return _tts_response(wav_bytes, media_type, "MISS")
+
+def _decode_sentence_header(raw_b64: str | None) -> str:
+    """Decode UTF-8 sentence text passed in the X-Sentence-Text-B64 header."""
+    if not raw_b64:
+        raise HTTPException(status_code=400, detail="Missing X-Sentence-Text-B64 header.")
+    try:
+        decoded = base64.b64decode(raw_b64.strip(), validate=True).decode("utf-8").strip()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid X-Sentence-Text-B64 header.")
+    if not decoded or len(decoded) > 8000:
+        raise HTTPException(status_code=400, detail="Sentence text must be 1-8000 characters.")
+    return decoded
+
+
+@app.post("/api/recordings/fetch")
+def fetch_user_recording(
+    req: RecordingLookupRequest,
+    user: dict = Depends(require_user),
+) -> Response:
+    """Return the authenticated user's saved shadowing recording for a sentence, or 204 if none."""
+    clean_text = req.text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="Text must not be empty.")
+
+    saved = storage.get_user_recording(user["id"], clean_text)
+    if saved is None:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+    audio_bytes, media_type, duration_sec = saved
+    return Response(
+        content=audio_bytes,
+        media_type=media_type,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Recording-Duration": f"{duration_sec:.3f}",
+        },
+    )
+
+
+@app.put("/api/recordings")
+async def save_user_recording_endpoint(
+    request: Request,
+    user: dict = Depends(require_user),
+) -> dict:
+    """Store or replace (0 or 1) the authenticated user's shadowing recording for a sentence."""
+    sentence_text = _decode_sentence_header(request.headers.get("x-sentence-text-b64"))
+
+    raw_audio = await request.body()
+    if not raw_audio:
+        raise HTTPException(status_code=400, detail="Recording body must not be empty.")
+    if len(raw_audio) > _MAX_RECORDING_BODY_BYTES:
+        raise HTTPException(status_code=413, detail="Recording payload too large.")
+
+    raw_ct = (request.headers.get("content-type") or "audio/wav").split(";")[0].strip().lower()
+    if not raw_ct.startswith("audio/"):
+        raise HTTPException(status_code=415, detail="Unsupported recording media type.")
+
+    duration_sec = 0.0
+    raw_dur = request.headers.get("x-recording-duration")
+    if raw_dur:
+        try:
+            parsed_dur = float(raw_dur)
+            if parsed_dur >= 0.0 and parsed_dur <= 600.0:
+                duration_sec = parsed_dur
+        except ValueError:
+            pass
+
+    updated_at = storage.save_user_recording(
+        user["id"],
+        sentence_text,
+        raw_audio,
+        media_type=raw_ct,
+        duration_sec=duration_sec,
+    )
+    return {"ok": True, "updated_at": updated_at}
+
+
+@app.delete("/api/recordings")
+def delete_user_recording_endpoint(
+    req: RecordingLookupRequest,
+    user: dict = Depends(require_user),
+) -> dict:
+    """Delete the authenticated user's saved shadowing recording for a sentence."""
+    clean_text = req.text.strip()
+    if not clean_text:
+        raise HTTPException(status_code=400, detail="Text must not be empty.")
+    deleted = storage.delete_user_recording(user["id"], clean_text)
+    return {"ok": True, "deleted": deleted}
+
 
 # ---------------------------------------------------------------------------
 # Static frontend — MUST be mounted AFTER all /api routes so it doesn't

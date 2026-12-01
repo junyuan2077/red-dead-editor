@@ -1720,18 +1720,64 @@ class AudioCache {
 
   /** Open (or create) the IndexedDB database and seed the in-memory map. */
   async _open() {
+    if (typeof indexedDB === 'undefined') {
+      return;
+    }
     return new Promise((resolve) => {
-      const req = indexedDB.open(this._dbName, 1);
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutId);
+        resolve();
+      };
+      // Never let a blocked/stalled IndexedDB open hang TTS or Repeat loading forever
+      const timeoutId = setTimeout(() => {
+        console.warn('[AudioCache] IndexedDB open timed out, continuing with memory-only.');
+        done();
+      }, 1500);
+
+      let req;
+      try {
+        req = indexedDB.open(this._dbName, 1);
+      } catch (err) {
+        console.warn('[AudioCache] IndexedDB unavailable, falling back to memory-only:', err);
+        done();
+        return;
+      }
+
       req.onupgradeneeded = () => {
-        req.result.createObjectStore(this._storeName);
+        const db = req.result;
+        if (!db.objectStoreNames.contains(this._storeName)) {
+          db.createObjectStore(this._storeName);
+        }
+      };
+      req.onblocked = () => {
+        console.warn('[AudioCache] IndexedDB open blocked by another connection, continuing with memory-only.');
+        done();
       };
       req.onsuccess = () => {
-        this._db = req.result;
-        this._seed().then(resolve).catch(resolve); // resolve even if seed fails
+        const db = req.result;
+        this._db = db;
+        // Release DB immediately if DevTools or another tab deletes/upgrades it
+        db.onversionchange = () => {
+          try {
+            db.close();
+          } catch (_) {}
+          if (this._db === db) {
+            this._db = null;
+          }
+        };
+        db.onclose = () => {
+          if (this._db === db) {
+            this._db = null;
+          }
+        };
+        this._seed().then(done).catch(done); // resolve even if seed fails
       };
       req.onerror = () => {
         console.warn('[AudioCache] IndexedDB open failed, falling back to memory-only.');
-        resolve();
+        done();
       };
     });
   }
@@ -3453,7 +3499,8 @@ async function loadSavedRecordingForActiveSentence(requestId, text) {
       }
     }
   } catch (err) {
-    console.warn('Local recording cache decode failed:', err);
+    console.warn('Local recording cache decode failed, evicting corrupt entry:', err);
+    audioCache.delete(recKey);
   }
 
   // 2. Sync with SQLite backend so recordings persist seamlessly across devices
@@ -3749,6 +3796,7 @@ async function startRepeatRecording(sentenceIdx) {
     let finalBlob = rawBlob;
     let finalBins = null;
     let finalDuration = elapsedSec;
+    let decodedOk = false;
 
     try {
       const converted = await convertRecordedBlobToWav(rawBlob, elapsedSec);
@@ -3757,18 +3805,33 @@ async function startRepeatRecording(sentenceIdx) {
       finalBins = converted.samples.length > 0
         ? computeWaveformBinsFromSamples(converted.samples, WAVEFORM_BIN_COUNT)
         : (await decodeAudioWaveform(finalBlob, WAVEFORM_BIN_COUNT)).bins;
+      decodedOk = converted.samples.length > 0 || finalDuration > 0;
     } catch (convErr) {
       console.warn('WAV conversion fallback:', convErr);
       try {
         const decoded = await decodeAudioWaveform(rawBlob, WAVEFORM_BIN_COUNT);
         finalBins = decoded.bins;
-        if (decoded.duration > 0) finalDuration = decoded.duration;
-      } catch (_) {
-        finalBins = new Float32Array(WAVEFORM_BIN_COUNT);
+        if (decoded.duration > 0) {
+          finalDuration = decoded.duration;
+          decodedOk = true;
+        }
+      } catch (decErr) {
+        console.warn('Recorded audio decode failed (empty/corrupt capture):', decErr, {
+          size: rawBlob.size,
+          type: rawBlob.type,
+        });
       }
     }
 
     if (myRequestId !== waveformState.requestId || mySessionId !== waveformState.recordSessionId) {
+      return;
+    }
+
+    if (!decodedOk) {
+      showToast('No microphone audio captured. Check your Chrome mic input and try again.', 'error');
+      syncRepeatButtonUI();
+      updateWaveformTimeDisplay();
+      drawWaveformCanvas();
       return;
     }
 
@@ -3795,8 +3858,13 @@ async function startRepeatRecording(sentenceIdx) {
   };
 
   waveformState.recordStartTime = performance.now();
+  const isMp4Recorder = (recorder.mimeType || mimeType || '').toLowerCase().includes('mp4');
   try {
-    recorder.start();
+    if (isMp4Recorder) {
+      recorder.start();
+    } else {
+      recorder.start(100);
+    }
   } catch (startErr) {
     console.error('MediaRecorder start failed:', startErr);
     cancelActiveRecording({ restoreUI: true });

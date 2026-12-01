@@ -2285,11 +2285,109 @@ function encodeMonoFloat32ToWav(samples, srcSampleRate, targetSampleRate = RECOR
   };
 }
 
+/**
+ * Trim leading mic-activation / human-reaction silence and excess dead trailing silence
+ * from a recorded mono Float32 buffer so the generated waveform aligns tightly at t=0
+ * against the original TTS waveform without clipping soft leading/trailing consonants.
+ */
+function trimRecordingSilence(samples, sampleRate) {
+  if (!samples || !samples.length || !sampleRate || sampleRate <= 0) {
+    return samples;
+  }
+
+  const frameLen = Math.max(1, Math.round(sampleRate * 0.01)); // 10ms frames
+  const numFrames = Math.floor(samples.length / frameLen);
+  if (numFrames < 10) {
+    return samples;
+  }
+
+  const rmsList = new Float32Array(numFrames);
+  const peakList = new Float32Array(numFrames);
+  for (let f = 0; f < numFrames; f++) {
+    const base = f * frameLen;
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = 0; i < frameLen; i++) {
+      const a = Math.abs(samples[base + i]);
+      sumSq += a * a;
+      if (a > peak) peak = a;
+    }
+    rmsList[f] = Math.sqrt(sumSq / frameLen);
+    peakList[f] = peak;
+  }
+
+  const sortedRms = Array.from(rmsList).sort((a, b) => a - b);
+  const p20 = sortedRms[Math.floor(sortedRms.length * 0.20)] || 0;
+  const p95 = sortedRms[Math.min(sortedRms.length - 1, Math.floor(sortedRms.length * 0.95))] || 0;
+
+  // If the entire clip is near-silent, leave it untouched rather than clipping to empty
+  if (p95 < 0.004) {
+    return samples;
+  }
+
+  const speechThresh = Math.max(0.006, Math.max(p20, 0.001) * 3.0, p95 * 0.14);
+  const softThresh = Math.max(0.003, speechThresh * 0.35);
+
+  // Require sustained speech (at least 4 of 6 consecutive 10ms frames) so a brief click/breath
+  // right after pressing Repeat does not anchor the waveform to dead lead-in silence.
+  let onsetFrame = -1;
+  for (let f = 0; f <= numFrames - 6; f++) {
+    let hits = 0;
+    for (let k = 0; k < 6; k++) {
+      if (rmsList[f + k] >= speechThresh) hits++;
+    }
+    if (hits >= 4) {
+      let back = f;
+      while (back > 0 && (rmsList[back - 1] >= softThresh || peakList[back - 1] >= softThresh * 2.0)) {
+        back--;
+      }
+      onsetFrame = Math.max(0, back - 2); // 20ms pre-roll for crisp plosive/fricative attack
+      break;
+    }
+  }
+
+  if (onsetFrame < 0) {
+    return samples;
+  }
+
+  let endFrame = numFrames;
+  for (let f = numFrames - 1; f > onsetFrame + 5; f--) {
+    if (rmsList[f] >= softThresh || peakList[f] >= softThresh * 2.0) {
+      endFrame = Math.min(numFrames, f + 12); // 120ms natural trailing decay
+      break;
+    }
+  }
+
+  const startSample = onsetFrame * frameLen;
+  const endSample = Math.min(samples.length, endFrame * frameLen);
+  if (endSample - startSample < Math.round(sampleRate * 0.15)) {
+    return samples;
+  }
+
+  const trimmed = samples.slice(startSample, endSample);
+
+  // Subtle 6ms edge fade prevents any DC click at trim boundaries
+  const fadeLen = Math.min(Math.round(sampleRate * 0.006), Math.floor(trimmed.length / 4));
+  if (startSample > 0 && fadeLen > 0) {
+    for (let i = 0; i < fadeLen; i++) {
+      trimmed[i] *= i / fadeLen;
+    }
+  }
+  if (endSample < samples.length && fadeLen > 0) {
+    for (let i = 0; i < fadeLen; i++) {
+      trimmed[trimmed.length - 1 - i] *= i / fadeLen;
+    }
+  }
+
+  return trimmed;
+}
+
 async function convertRecordedBlobToWav(rawBlob, fallbackDurationSec = 0) {
   const buf = await rawBlob.arrayBuffer();
   const parsedWav = parseWavPcm(buf);
   if (parsedWav) {
-    return encodeMonoFloat32ToWav(parsedWav.samples, parsedWav.sampleRate);
+    const trimmed = trimRecordingSilence(parsedWav.samples, parsedWav.sampleRate);
+    return encodeMonoFloat32ToWav(trimmed, parsedWav.sampleRate);
   }
 
   const AudioCtx = typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext);
@@ -2314,7 +2412,9 @@ async function convertRecordedBlobToWav(rawBlob, fallbackDurationSec = 0) {
       mono[i] += chData[i] / channels;
     }
   }
-  return encodeMonoFloat32ToWav(mono, audioBuffer.sampleRate || 48000);
+  const srcRate = audioBuffer.sampleRate || 48000;
+  const trimmed = trimRecordingSilence(mono, srcRate);
+  return encodeMonoFloat32ToWav(trimmed, srcRate);
 }
 
 function computeWaveformBinsFromSamples(samples, binCount = WAVEFORM_BIN_COUNT) {

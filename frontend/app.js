@@ -3719,7 +3719,6 @@ function stepRewriteSentence(delta) {
   if (!blockEl || !rewrittenEl) return;
 
   activateRewriteBlock(targetIdx, false);
-  blockEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
 
   let text = (sentences[targetIdx]?.rewritten || '').trim();
   if (!text) {
@@ -3729,6 +3728,17 @@ function stepRewriteSentence(delta) {
   if (text) {
     playTTS(text, rewrittenEl, targetIdx, { autoPlay: false });
   }
+
+  // Center after playTTS synchronously closes the old waveform and mounts the new one
+  requestAnimationFrame(() => {
+    const scrollEl = DOM.editorScroll;
+    if (!scrollEl || !blockEl.isConnected) return;
+    const scrollRect = scrollEl.getBoundingClientRect();
+    const blockRect = blockEl.getBoundingClientRect();
+    const blockCenter = scrollEl.scrollTop + (blockRect.top - scrollRect.top) + (blockRect.height / 2);
+    const targetTop = Math.max(0, blockCenter - (scrollEl.clientHeight / 2));
+    scrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+  });
 }
 
 async function playTTS(text, element, sentenceIdx = null, options = {}) {

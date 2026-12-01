@@ -14,7 +14,7 @@
   <!-- Preload critical UI font (WOFF2) -->
   <link rel="preload" href="assets/red.woff2" as="font" type="font/woff2" crossorigin>
 
-  <link rel="stylesheet" href="style.css?v=20261201-shadow3">
+  <link rel="stylesheet" href="style.css?v=20261201-shadow4">
 </head>
 <body class="auth-locked">
 
@@ -281,14 +281,21 @@
   </div>
 
   <!-- Site credit footer -->
-  <footer class="site-footer">
-    <span>Designed by <a class="footer-credit-handle" href="https://github.com/junyuan2077/red-dead-editor" target="_blank" rel="noopener noreferrer">@junyuan</a></span>
+  <footer class="site-footer" id="site-footer">
+    <span class="footer-credit">Designed by <a class="footer-credit-handle" href="https://github.com/junyuan2077/red-dead-editor" target="_blank" rel="noopener noreferrer">@junyuan</a></span>
+    <div class="footer-shortcuts" id="footer-shortcuts" hidden aria-label="Rewrite keyboard shortcuts">
+      <span class="footer-shortcut"><kbd>P</kbd><kbd>N</kbd> Prev / Next</span>
+      <span class="footer-shortcut"><kbd>Space</kbd> Play</span>
+      <span class="footer-shortcut"><kbd>R</kbd> Record</span>
+      <span class="footer-shortcut"><kbd>A</kbd><kbd>B</kbd> Loop</span>
+      <span class="footer-shortcut"><kbd>X</kbd> Clear</span>
+    </div>
   </footer>
 
   <!-- Toast notification container -->
   <div class="toast-container" id="toast-container"></div>
 
   <!-- App logic -->
-  <script src="app.js?v=20261201-shadow3" defer></script>
+  <script src="app.js?v=20261201-shadow4" defer></script>
 </body>
 </html>

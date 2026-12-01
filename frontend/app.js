@@ -112,8 +112,9 @@ function initDOMReferences() {
 
 
 
-  // Toast
-  DOM.toastContainer = document.getElementById('toast-container');
+  // Toast & footer
+  DOM.toastContainer  = document.getElementById('toast-container');
+  DOM.footerShortcuts = document.getElementById('footer-shortcuts');
 
   // Mary-Beth avatar
   DOM.maryBethAvatar = document.getElementById('marybeth-avatar');
@@ -890,6 +891,9 @@ function syncRecallHeaderButtons() {
     const hasProgress = (AppState.recallAttempts && AppState.recallAttempts.length > 0) ||
       !!(AppState.recallDraft || '').trim();
     DOM.btnRecallReset.disabled = !hasProgress;
+  }
+  if (DOM.footerShortcuts) {
+    DOM.footerShortcuts.hidden = !(AppState.authenticated && inRewrite && !inRecall);
   }
 }
 
@@ -3692,7 +3696,43 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
  * @param {HTMLElement} element - The .interleaved-rewritten element clicked
  * @param {number|null} sentenceIdx - The index of the rewritten sentence block
  */
-async function playTTS(text, element, sentenceIdx = null) {
+function stepRewriteSentence(delta) {
+  if (!AppState.inRewriteMode || AppState.inRecallMode) return;
+  const sentences = Array.isArray(AppState.rewriteSentences) ? AppState.rewriteSentences : [];
+  const total = sentences.length;
+  if (total === 0) return;
+
+  let targetIdx;
+  if (waveformState.sentenceIndex !== null && waveformState.sentenceIndex !== undefined) {
+    targetIdx = waveformState.sentenceIndex + delta;
+  } else if (AppState.activeRewriteIndex !== null && AppState.activeRewriteIndex !== undefined) {
+    targetIdx = AppState.activeRewriteIndex + delta;
+  } else {
+    targetIdx = delta > 0 ? 0 : total - 1;
+  }
+
+  targetIdx = Math.max(0, Math.min(total - 1, targetIdx));
+  if (waveformState.sentenceIndex === targetIdx) return;
+
+  const blockEl = DOM.highlightLayer?.querySelector(`.interleaved-block[data-index="${targetIdx}"]`);
+  const rewrittenEl = blockEl?.querySelector('.interleaved-rewritten');
+  if (!blockEl || !rewrittenEl) return;
+
+  activateRewriteBlock(targetIdx, false);
+  blockEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+
+  let text = (sentences[targetIdx]?.rewritten || '').trim();
+  if (!text) {
+    const textEl = rewrittenEl.querySelector('.interleaved-rewritten-text') || rewrittenEl;
+    text = textEl.textContent.trim();
+  }
+  if (text) {
+    playTTS(text, rewrittenEl, targetIdx, { autoPlay: false });
+  }
+}
+
+async function playTTS(text, element, sentenceIdx = null, options = {}) {
+  const autoPlay = options.autoPlay !== false;
   if (sentenceIdx === null || Number.isNaN(sentenceIdx)) {
     const attrIdx = element?.closest('.interleaved-block')?.getAttribute('data-index');
     if (attrIdx !== null && attrIdx !== undefined) {
@@ -3775,7 +3815,9 @@ async function playTTS(text, element, sentenceIdx = null) {
         console.warn('Backend TTS failed, trying browser SpeechSynthesis fallback:', fetchErr);
         if (myRequestId !== waveformState.requestId) return;
         stopCurrentAudio();
-        playSpeechSynthesisFallback(text, element);
+        if (autoPlay) {
+          playSpeechSynthesisFallback(text, element);
+        }
         return;
       }
     }
@@ -3801,7 +3843,7 @@ async function playTTS(text, element, sentenceIdx = null) {
     currentAudioElement = targetEl;
     targetEl.classList.remove('audio-loading');
 
-    loadActiveTrackAudio('tts', { autoPlay: true });
+    loadActiveTrackAudio('tts', { autoPlay });
     loadSavedRecordingForActiveSentence(myRequestId, text);
 
   } catch (err) {
@@ -6173,17 +6215,28 @@ function setupEventListeners() {
     }
   });
 
-  // --- Waveform & A-B loop keyboard shortcuts (capture phase prevents Space scroll / button double-fire) ---
+  // --- Waveform, sentence nav (P/N), record (R) & A-B loop keyboard shortcuts ---
   document.addEventListener('keydown', (e) => {
-    if (!AppState.authenticated || !AppState.inRewriteMode) return;
-    if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
-    if (!waveformState.isRecording && !(currentAudio instanceof Audio)) return;
+    if (!AppState.authenticated || !AppState.inRewriteMode || AppState.inRecallMode) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) {
       return;
     }
 
     const key = e.key;
+    const lowerKey = key ? key.toLowerCase() : '';
+
+    if (lowerKey === 'p' || lowerKey === 'n') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      stepRewriteSentence(lowerKey === 'n' ? 1 : -1);
+      return;
+    }
+
+    if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
+    if (!waveformState.isRecording && !(currentAudio instanceof Audio)) return;
+
     if (key === ' ' || e.code === 'Space') {
       e.preventDefault();
       e.stopPropagation();

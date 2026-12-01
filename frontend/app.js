@@ -1470,6 +1470,7 @@ async function rewrite(force = false) {
  * Enter the interleaved rewrite comparison view mode.
  */
 function enterRewriteMode(sentences, resetOriginal = false) {
+  stopCurrentAudio();
   AppState.inRewriteMode = true;
   AppState.inRecallMode = false;
   _recallEmptyEnterArmed = false;
@@ -1799,6 +1800,7 @@ const RECORDING_WAV_SAMPLE_RATE = 16000;
 let currentAudio = null;
 let currentAudioElement = null;
 let _waveformAudioCtx = null;
+const _pendingRecordingUploads = new Map();
 
 const waveformState = {
   sentenceIndex:     null,
@@ -1817,8 +1819,10 @@ const waveformState = {
   userDuration:      0,
   hasRecording:      false,
   // Live recording capture state
-  isRecording:       false,
-  recordSessionId:   0,
+  isRecording:         false,
+  isStartingRecording: false,
+  isStoppingRecording: false,
+  recordSessionId:     0,
   recordStartTime:   0,
   recordMaxDuration: 0,
   recordLiveBins:    null,
@@ -1998,6 +2002,7 @@ function syncRepeatButtonUI() {
       waveformState.isReady &&
       !waveformState.loading &&
       !waveformState.isRecording &&
+      !waveformState.isStartingRecording &&
       waveformState.hasRecording
     );
     waveformState.rerecordBtnEl.hidden = !showRerecord;
@@ -2308,10 +2313,24 @@ function trimRecordingSilence(samples, sampleRate) {
     return samples;
   }
 
+  // Remove any analog mic DC offset before energy analysis and trimming
+  let dcSum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    dcSum += samples[i];
+  }
+  const dcOffset = dcSum / samples.length;
+  let centered = samples;
+  if (Math.abs(dcOffset) > 1e-4) {
+    centered = new Float32Array(samples.length);
+    for (let i = 0; i < samples.length; i++) {
+      centered[i] = Math.max(-1, Math.min(1, samples[i] - dcOffset));
+    }
+  }
+
   const frameLen = Math.max(1, Math.round(sampleRate * 0.01)); // 10ms frames
-  const numFrames = Math.floor(samples.length / frameLen);
+  const numFrames = Math.floor(centered.length / frameLen);
   if (numFrames < 10) {
-    return samples;
+    return centered;
   }
 
   const rmsList = new Float32Array(numFrames);
@@ -2321,7 +2340,7 @@ function trimRecordingSilence(samples, sampleRate) {
     let sumSq = 0;
     let peak = 0;
     for (let i = 0; i < frameLen; i++) {
-      const a = Math.abs(samples[base + i]);
+      const a = Math.abs(centered[base + i]);
       sumSq += a * a;
       if (a > peak) peak = a;
     }
@@ -2330,16 +2349,25 @@ function trimRecordingSilence(samples, sampleRate) {
   }
 
   const sortedRms = Array.from(rmsList).sort((a, b) => a - b);
-  const p20 = sortedRms[Math.floor(sortedRms.length * 0.20)] || 0;
+  const p05 = sortedRms[Math.floor(sortedRms.length * 0.05)] || 0;
   const p95 = sortedRms[Math.min(sortedRms.length - 1, Math.floor(sortedRms.length * 0.95))] || 0;
 
   // If the entire clip is near-silent, leave it untouched rather than clipping to empty
   if (p95 < 0.004) {
-    return samples;
+    return centered;
   }
 
-  const speechThresh = Math.max(0.006, Math.max(p20, 0.001) * 3.0, p95 * 0.14);
-  const softThresh = Math.max(0.003, speechThresh * 0.35);
+  // Estimate noise floor from the quietest 5% of frames and cap thresholds relative to p95
+  // so dense speech (>80% voiced) or quiet inline mics never push speechThresh above p95.
+  const noiseFloor = Math.min(p05, p95 * 0.25);
+  const speechThresh = Math.min(
+    p95 * 0.45,
+    Math.max(0.004, noiseFloor * 2.5, p95 * 0.14)
+  );
+  const softThresh = Math.min(
+    speechThresh * 0.8,
+    Math.max(0.0015, noiseFloor * 1.5, speechThresh * 0.35)
+  );
 
   // Require sustained speech (at least 4 of 6 consecutive 10ms frames) so a brief click/breath
   // right after pressing Repeat does not anchor the waveform to dead lead-in silence.
@@ -2360,7 +2388,7 @@ function trimRecordingSilence(samples, sampleRate) {
   }
 
   if (onsetFrame < 0) {
-    return samples;
+    return centered;
   }
 
   let endFrame = numFrames;
@@ -2372,12 +2400,12 @@ function trimRecordingSilence(samples, sampleRate) {
   }
 
   const startSample = onsetFrame * frameLen;
-  const endSample = Math.min(samples.length, endFrame * frameLen);
+  const endSample = Math.min(centered.length, endFrame * frameLen);
   if (endSample - startSample < Math.round(sampleRate * 0.15)) {
-    return samples;
+    return centered;
   }
 
-  const trimmed = samples.slice(startSample, endSample);
+  const trimmed = centered.slice(startSample, endSample);
 
   // Subtle 6ms edge fade prevents any DC click at trim boundaries
   const fadeLen = Math.min(Math.round(sampleRate * 0.006), Math.floor(trimmed.length / 4));
@@ -2386,7 +2414,7 @@ function trimRecordingSilence(samples, sampleRate) {
       trimmed[i] *= i / fadeLen;
     }
   }
-  if (endSample < samples.length && fadeLen > 0) {
+  if (endSample < centered.length && fadeLen > 0) {
     for (let i = 0; i < fadeLen; i++) {
       trimmed[trimmed.length - 1 - i] *= i / fadeLen;
     }
@@ -2412,7 +2440,7 @@ async function convertRecordedBlobToWav(rawBlob, fallbackDurationSec = 0) {
       duration: fallbackDurationSec,
     };
   }
-  if (!_waveformAudioCtx) {
+  if (!_waveformAudioCtx || _waveformAudioCtx.state === 'closed') {
     _waveformAudioCtx = new AudioCtx();
   }
   const audioBuffer = await _waveformAudioCtx.decodeAudioData(buf.slice(0));
@@ -2482,7 +2510,7 @@ async function decodeAudioWaveform(blob, binCount = WAVEFORM_BIN_COUNT) {
   if (!AudioCtx) {
     return { bins: new Float32Array(binCount), duration: 0 };
   }
-  if (!_waveformAudioCtx) {
+  if (!_waveformAudioCtx || _waveformAudioCtx.state === 'closed') {
     _waveformAudioCtx = new AudioCtx();
   }
   const audioBuffer = await _waveformAudioCtx.decodeAudioData(buf.slice(0));
@@ -3026,6 +3054,8 @@ function cancelActiveRecording({ restoreUI = true } = {}) {
   const mr = waveformState.mediaRecorder;
   waveformState.mediaRecorder = null;
   waveformState.isRecording = false;
+  waveformState.isStartingRecording = false;
+  waveformState.isStoppingRecording = false;
   waveformState.recordChunks = [];
   waveformState.recordLiveBins = null;
   waveformState.recordLastBinIdx = -1;
@@ -3125,6 +3155,7 @@ function loadActiveTrackAudio(track, { autoPlay = false } = {}) {
   const audioUrl = URL.createObjectURL(blob);
   const audio = new Audio(audioUrl);
   audio._objectUrl = audioUrl;
+  audio.defaultPlaybackRate = waveformState.playbackRate;
   audio.playbackRate = waveformState.playbackRate;
   if ('preservesPitch' in audio) {
     audio.preservesPitch = true;
@@ -3185,15 +3216,21 @@ function loadActiveTrackAudio(track, { autoPlay = false } = {}) {
 
 function startActiveAudioPlayback() {
   if (!(currentAudio instanceof Audio)) return;
-  const playPromise = currentAudio.play();
+  const audio = currentAudio;
+  const myRequestId = waveformState.requestId;
+  const playPromise = audio.play();
   syncRepeatButtonUI();
   startWaveformRAF();
   if (playPromise && typeof playPromise.then === 'function') {
     playPromise.then(() => {
+      if (audio !== currentAudio || myRequestId !== waveformState.requestId || waveformState.isRecording) return;
       syncRepeatButtonUI();
       drawWaveformCanvas();
     }).catch((err) => {
-      console.error('Audio play failed:', err);
+      if (audio !== currentAudio || myRequestId !== waveformState.requestId || waveformState.isRecording) return;
+      if (err?.name !== 'AbortError') {
+        console.error('Audio play failed:', err);
+      }
       stopWaveformRAF();
       syncRepeatButtonUI();
       drawWaveformCanvas();
@@ -3212,7 +3249,7 @@ function pauseActiveAudio() {
 }
 
 function replayWaveformFromStart() {
-  if (waveformState.isRecording) return;
+  if (waveformState.isRecording || waveformState.isStartingRecording) return;
   if (!waveformState.isReady || !(currentAudio instanceof Audio)) return;
   currentAudio.currentTime = 0;
   updateWaveformTimeDisplay();
@@ -3225,6 +3262,10 @@ function replayWaveformFromStart() {
 function toggleWaveformPlayPause() {
   if (waveformState.isRecording) {
     stopRepeatRecording(true);
+    return;
+  }
+  if (waveformState.isStartingRecording) {
+    cancelActiveRecording({ restoreUI: true });
     return;
   }
   if (!waveformState.isReady || !(currentAudio instanceof Audio)) return;
@@ -3245,7 +3286,7 @@ function toggleWaveformPlayPause() {
 }
 
 function toggleLoopPoint(which) {
-  if (waveformState.isRecording) return;
+  if (waveformState.isRecording || waveformState.isStartingRecording) return;
   if (!waveformState.isReady || !(currentAudio instanceof Audio)) return;
   const dur = getActiveTrackDuration();
   if (dur <= 0) return;
@@ -3333,7 +3374,7 @@ function cyclePlaybackSpeed() {
 }
 
 function scrubWaveformToClientX(clientX) {
-  if (waveformState.isRecording) return;
+  if (waveformState.isRecording || waveformState.isStartingRecording) return;
   if (!waveformState.isReady || !(currentAudio instanceof Audio) || !waveformState.stageEl) return;
   const trackDur = getActiveTrackDuration();
   const totalSpan = getCanvasTimelineSpan();
@@ -3349,6 +3390,19 @@ function scrubWaveformToClientX(clientX) {
   drawWaveformCanvas();
 }
 
+async function blobsEqual(blobA, blobB) {
+  if (!blobA || !blobB) return false;
+  if (blobA === blobB) return true;
+  if (blobA.size !== blobB.size) return false;
+  const [bufA, bufB] = await Promise.all([blobA.arrayBuffer(), blobB.arrayBuffer()]);
+  const viewA = new Uint8Array(bufA);
+  const viewB = new Uint8Array(bufB);
+  for (let i = 0; i < viewA.length; i++) {
+    if (viewA[i] !== viewB[i]) return false;
+  }
+  return true;
+}
+
 /**
  * Hydrate any existing user shadowing recording for the active sentence from IndexedDB & SQLite server.
  */
@@ -3356,16 +3410,26 @@ async function loadSavedRecordingForActiveSentence(requestId, text) {
   const cleanText = (text || '').trim();
   if (!cleanText || requestId !== waveformState.requestId) return;
 
+  const initialRecordSessionId = waveformState.recordSessionId;
+  const isStale = () => (
+    requestId !== waveformState.requestId ||
+    waveformState.recordSessionId !== initialRecordSessionId ||
+    waveformState.isRecording ||
+    waveformState.isStartingRecording
+  );
+
   const recKey = getRecordingCacheKey(cleanText);
+  let hydratedLocalBlob = null;
 
   // 1. Instant local IndexedDB hydration if available
   try {
     await audioCache.waitReady();
-    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+    if (isStale()) return;
     if (audioCache.has(recKey)) {
       const localBlob = audioCache.get(recKey);
       const decoded = await decodeAudioWaveform(localBlob, WAVEFORM_BIN_COUNT);
-      if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+      if (isStale()) return;
+      hydratedLocalBlob = localBlob;
       waveformState.userBlob = localBlob;
       waveformState.userRawBins = decoded.bins;
       waveformState.userDuration = decoded.duration || 0;
@@ -3386,7 +3450,7 @@ async function loadSavedRecordingForActiveSentence(requestId, text) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ text: cleanText }),
     });
-    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+    if (isStale()) return;
 
     if (res.status === 204) {
       return;
@@ -3395,11 +3459,17 @@ async function loadSavedRecordingForActiveSentence(requestId, text) {
 
     const serverBlob = await res.blob();
     if (!serverBlob || serverBlob.size === 0) return;
-    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+    if (isStale()) return;
+
+    // Skip reloading if IndexedDB already hydrated the exact same audio bytes
+    if (hydratedLocalBlob && await blobsEqual(hydratedLocalBlob, serverBlob)) {
+      return;
+    }
+    if (isStale()) return;
 
     const headerDur = parseFloat(res.headers.get('X-Recording-Duration') || '0');
     const decoded = await decodeAudioWaveform(serverBlob, WAVEFORM_BIN_COUNT);
-    if (requestId !== waveformState.requestId || waveformState.isRecording) return;
+    if (isStale()) return;
 
     audioCache.set(recKey, serverBlob);
     waveformState.userBlob = serverBlob;
@@ -3409,7 +3479,8 @@ async function loadSavedRecordingForActiveSentence(requestId, text) {
 
     syncRepeatButtonUI();
     if (waveformState.activeTrack === 'recording') {
-      loadActiveTrackAudio('recording', { autoPlay: false });
+      const wasPlaying = currentAudio instanceof Audio && !currentAudio.paused;
+      loadActiveTrackAudio('recording', { autoPlay: wasPlaying });
     }
   } catch (err) {
     if (err?.isSessionExpired) return;
@@ -3420,6 +3491,19 @@ async function loadSavedRecordingForActiveSentence(requestId, text) {
 async function uploadRecordingToServer(sentenceText, wavBlob, durationSec) {
   const cleanText = (sentenceText || '').trim();
   if (!cleanText || !wavBlob || !AppState.authenticated) return;
+
+  const uploadKey = getRecordingCacheKey(cleanText);
+  const prevController = _pendingRecordingUploads.get(uploadKey);
+  if (prevController) {
+    try {
+      prevController.abort();
+    } catch (_) {}
+  }
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  if (controller) {
+    _pendingRecordingUploads.set(uploadKey, controller);
+  }
+
   try {
     const res = await apiFetch('/api/recordings', {
       method: 'PUT',
@@ -3429,14 +3513,19 @@ async function uploadRecordingToServer(sentenceText, wavBlob, durationSec) {
         'X-Recording-Duration': String(Number.isFinite(durationSec) ? durationSec.toFixed(3) : '0'),
       },
       body: wavBlob,
+      signal: controller ? controller.signal : undefined,
     });
     if (!res.ok) {
       throw new Error(`HTTP ${res.status}`);
     }
   } catch (err) {
-    if (err?.isSessionExpired) return;
+    if (err?.name === 'AbortError' || err?.isSessionExpired) return;
     console.warn('Recording cloud sync failed:', err);
     showToast('Saved locally, but cloud sync failed.', 'warning');
+  } finally {
+    if (controller && _pendingRecordingUploads.get(uploadKey) === controller) {
+      _pendingRecordingUploads.delete(uploadKey);
+    }
   }
 }
 
@@ -3467,7 +3556,7 @@ async function startRepeatRecording(sentenceIdx) {
   if (waveformState.sentenceIndex !== sentenceIdx || !waveformState.isReady || waveformState.loading) {
     return;
   }
-  if (waveformState.isRecording) return;
+  if (waveformState.isRecording || waveformState.isStartingRecording) return;
 
   if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
     showToast('Microphone recording is not supported in this browser.', 'error');
@@ -3484,6 +3573,16 @@ async function startRepeatRecording(sentenceIdx) {
 
   const myRequestId = waveformState.requestId;
   const mySessionId = ++waveformState.recordSessionId;
+  waveformState.isStartingRecording = true;
+  waveformState.isStoppingRecording = false;
+  syncRepeatButtonUI();
+
+  const clearPendingStart = () => {
+    if (mySessionId === waveformState.recordSessionId) {
+      waveformState.isStartingRecording = false;
+      syncRepeatButtonUI();
+    }
+  };
 
   // Tuned for wired Apple EarPods inline mic: disable aggressive echo cancellation and
   // automatic gain pumping that can clip or muffle wired mics, keeping light noise suppression.
@@ -3502,22 +3601,41 @@ async function startRepeatRecording(sentenceIdx) {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       } catch (fallbackErr) {
+        clearPendingStart();
         showToast('Microphone access denied or unavailable.', 'error');
         return;
       }
     } else {
       console.warn('Microphone access failed:', firstErr);
-      showToast('Allow microphone access to use Repeat shadowing.', 'error');
+      clearPendingStart();
+      if (firstErr?.name === 'NotFoundError' || firstErr?.name === 'DevicesNotFoundError') {
+        showToast('No microphone found.', 'error');
+      } else if (firstErr?.name === 'NotReadableError' || firstErr?.name === 'TrackStartError') {
+        showToast('Microphone is busy or unavailable.', 'error');
+      } else {
+        showToast('Allow microphone access to use Repeat shadowing.', 'error');
+      }
       return;
     }
   }
 
-  if (myRequestId !== waveformState.requestId || mySessionId !== waveformState.recordSessionId) {
+  if (
+    myRequestId !== waveformState.requestId ||
+    mySessionId !== waveformState.recordSessionId ||
+    !AppState.inRewriteMode ||
+    AppState.inRecallMode
+  ) {
     stream.getTracks().forEach((t) => t.stop());
+    clearPendingStart();
     return;
   }
 
+  // Re-pause in case playback was triggered while waiting for mic access
+  pauseActiveAudio();
+
   const maxDur = computeRepeatAutoStopSeconds(waveformState.ttsDuration);
+  waveformState.isStartingRecording = false;
+  waveformState.isStoppingRecording = false;
   waveformState.mediaStream = stream;
   waveformState.recordChunks = [];
   waveformState.recordMaxDuration = maxDur;
@@ -3532,6 +3650,9 @@ async function startRepeatRecording(sentenceIdx) {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (AudioCtx) {
       const recCtx = new AudioCtx();
+      if (recCtx.state === 'suspended' && typeof recCtx.resume === 'function') {
+        recCtx.resume().catch(() => {});
+      }
       const source = recCtx.createMediaStreamSource(stream);
       const analyser = recCtx.createAnalyser();
       analyser.fftSize = 1024;
@@ -3582,6 +3703,7 @@ async function startRepeatRecording(sentenceIdx) {
 
     waveformState.mediaRecorder = null;
     waveformState.isRecording = false;
+    waveformState.isStoppingRecording = false;
     waveformState.recordChunks = [];
     waveformState.recordLiveBins = null;
     waveformState.recordLastBinIdx = -1;
@@ -3618,7 +3740,9 @@ async function startRepeatRecording(sentenceIdx) {
       }
     }
 
-    if (myRequestId !== waveformState.requestId) return;
+    if (myRequestId !== waveformState.requestId || mySessionId !== waveformState.recordSessionId) {
+      return;
+    }
 
     const recKey = getRecordingCacheKey(capturedText);
     audioCache.set(recKey, finalBlob);
@@ -3628,12 +3752,30 @@ async function startRepeatRecording(sentenceIdx) {
     waveformState.userDuration = finalDuration;
     waveformState.hasRecording = true;
 
-    // Stay paused at 0:00 with the layered comparison waveform ready on screen
-    loadActiveTrackAudio('recording', { autoPlay: false });
+    const userPlayingTts = (
+      waveformState.activeTrack === 'tts' &&
+      currentAudio instanceof Audio &&
+      !currentAudio.paused
+    );
+    if (userPlayingTts) {
+      syncRepeatButtonUI();
+    } else {
+      // Stay paused at 0:00 with the layered comparison waveform ready on screen
+      loadActiveTrackAudio('recording', { autoPlay: false });
+    }
     uploadRecordingToServer(capturedText, finalBlob, finalDuration);
   };
 
-  recorder.start(100);
+  waveformState.recordStartTime = performance.now();
+  try {
+    recorder.start();
+  } catch (startErr) {
+    console.error('MediaRecorder start failed:', startErr);
+    cancelActiveRecording({ restoreUI: true });
+    showToast('Could not start audio recorder.', 'error');
+    return;
+  }
+
   syncRepeatButtonUI();
   updateWaveformTimeDisplay();
   startWaveformRAF();
@@ -3646,17 +3788,23 @@ async function startRepeatRecording(sentenceIdx) {
 }
 
 function stopRepeatRecording(save = true) {
+  if (waveformState.isStartingRecording && !waveformState.isRecording) {
+    cancelActiveRecording({ restoreUI: true });
+    return;
+  }
   if (!waveformState.isRecording) return;
   if (!save) {
     cancelActiveRecording({ restoreUI: true });
     return;
   }
+  if (waveformState.isStoppingRecording) return;
   if (waveformState.recordTimerId !== null) {
     clearTimeout(waveformState.recordTimerId);
     waveformState.recordTimerId = null;
   }
   const mr = waveformState.mediaRecorder;
   if (mr && mr.state !== 'inactive') {
+    waveformState.isStoppingRecording = true;
     try {
       mr.stop();
     } catch (_) {
@@ -3675,6 +3823,10 @@ function handleRepeatShortClick(sentenceIdx) {
 
   if (waveformState.isRecording) {
     stopRepeatRecording(true);
+    return;
+  }
+  if (waveformState.isStartingRecording) {
+    cancelActiveRecording({ restoreUI: true });
     return;
   }
 
@@ -3764,7 +3916,7 @@ async function playTTS(text, element, sentenceIdx = null, options = {}) {
   // If this sentence's waveform is already open:
   if (sentenceIdx !== null && !Number.isNaN(sentenceIdx) && waveformState.sentenceIndex === sentenceIdx) {
     if (waveformState.loading) return;
-    if (waveformState.isRecording) {
+    if (waveformState.isRecording || waveformState.isStartingRecording) {
       cancelActiveRecording({ restoreUI: false });
       loadActiveTrackAudio('tts', { autoPlay: true });
       return;
@@ -6014,6 +6166,7 @@ function setupEventListeners() {
     const stageEl = e.target.closest('.tts-waveform-stage');
     if (!stageEl || !AppState.inRewriteMode) return;
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (waveformState.isRecording || waveformState.isStartingRecording) return;
     if (!waveformState.isReady || !(currentAudio instanceof Audio)) return;
 
     e.stopPropagation();
@@ -6135,7 +6288,7 @@ function setupEventListeners() {
     const rerecordBtn = e.target.closest('.btn-tts-rerecord');
     if (rerecordBtn) {
       e.stopPropagation();
-      if (waveformState.sentenceIndex !== null && !waveformState.isRecording) {
+      if (waveformState.sentenceIndex !== null && !waveformState.isRecording && !waveformState.isStartingRecording) {
         startRepeatRecording(waveformState.sentenceIndex);
       }
       return;
@@ -6256,7 +6409,7 @@ function setupEventListeners() {
     }
 
     if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
-    if (!waveformState.isRecording && !(currentAudio instanceof Audio)) return;
+    if (!waveformState.isRecording && !waveformState.isStartingRecording && !(currentAudio instanceof Audio)) return;
 
     if (key === ' ' || e.code === 'Space') {
       e.preventDefault();
@@ -6281,6 +6434,8 @@ function setupEventListeners() {
       if (e.repeat) return;
       if (waveformState.isRecording) {
         stopRepeatRecording(true);
+      } else if (waveformState.isStartingRecording) {
+        cancelActiveRecording({ restoreUI: true });
       } else if (waveformState.sentenceIndex !== null && !waveformState.loading) {
         startRepeatRecording(waveformState.sentenceIndex);
       }
@@ -6302,9 +6457,9 @@ function setupEventListeners() {
   }, true);
 
   document.addEventListener('keyup', (e) => {
-    if (!AppState.authenticated || !AppState.inRewriteMode) return;
+    if (!AppState.authenticated || !AppState.inRewriteMode || AppState.inRecallMode) return;
     if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
-    if (!waveformState.isRecording && !(currentAudio instanceof Audio)) return;
+    if (!waveformState.isRecording && !waveformState.isStartingRecording && !(currentAudio instanceof Audio)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) {
       return;
@@ -6578,6 +6733,10 @@ function resetWorkspaceUI() {
   _dirtySession = false;
   _pendingActiveSession = null;
   _entriesCache = [];
+  _pendingRecordingUploads.forEach((ctrl) => {
+    try { ctrl.abort(); } catch (_) {}
+  });
+  _pendingRecordingUploads.clear();
 
   stopCurrentAudio();
 

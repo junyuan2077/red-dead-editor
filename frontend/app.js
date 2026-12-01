@@ -3211,6 +3211,17 @@ function pauseActiveAudio() {
   drawWaveformCanvas();
 }
 
+function replayWaveformFromStart() {
+  if (waveformState.isRecording) return;
+  if (!waveformState.isReady || !(currentAudio instanceof Audio)) return;
+  currentAudio.currentTime = 0;
+  updateWaveformTimeDisplay();
+  drawWaveformCanvas();
+  if (currentAudio.paused) {
+    startActiveAudioPlayback();
+  }
+}
+
 function toggleWaveformPlayPause() {
   if (waveformState.isRecording) {
     stopRepeatRecording(true);
@@ -6252,6 +6263,14 @@ function setupEventListeners() {
       e.stopPropagation();
       if (e.repeat) return;
       toggleWaveformPlayPause();
+      return;
+    }
+
+    if (key === '0') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      replayWaveformFromStart();
       return;
     }
 

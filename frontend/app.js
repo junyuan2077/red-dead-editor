@@ -400,8 +400,8 @@ function renderInterleavedRewrite(text, errors, appliedFixes) {
     html += `
       <div class="interleaved-block${isActive ? ' active-block' : ''}" data-index="${i}">
         <div class="interleaved-original">${originalHtml}</div>
-        <div class="interleaved-rewritten" tabindex="0"><span class="interleaved-rewritten-main"><span class="interleaved-rewritten-text">${escapeHTML(item.rewritten)}</span><span class="interleaved-sentence-actions"><button class="btn-sentence-copy" type="button" aria-label="Copy rewritten sentence" title="Copy sentence"><svg class="icon-copy-default" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><svg class="icon-copy-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></button><button class="btn-tts-play" type="button" aria-label="Listen to rewritten sentence" title="Listen"><svg class="icon-tts-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="icon-tts-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button><button class="btn-tts-repeat" type="button" disabled aria-label="Record and repeat sentence" title="Listen first to enable Repeat"><span class="btn-repeat-hold-progress" aria-hidden="true"></span><svg class="icon-repeat-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><svg class="icon-repeat-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><svg class="icon-repeat-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button></span></span><span class="tts-time-display" hidden>0:00 / 0:00</span></div>
-        <div class="tts-waveform-panel" hidden><div class="tts-waveform-stage"><canvas class="tts-waveform-canvas" aria-label="Audio waveform"></canvas></div><button class="btn-tts-speed" type="button" title="Playback speed" aria-label="Playback speed">1.0x</button></div>
+        <div class="interleaved-rewritten" tabindex="0"><span class="interleaved-rewritten-main"><span class="interleaved-rewritten-text">${escapeHTML(item.rewritten)}</span><span class="interleaved-sentence-actions"><button class="btn-tts-play" type="button" aria-label="Listen to rewritten sentence" title="Listen"><svg class="icon-tts-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="icon-tts-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button><button class="btn-tts-repeat" type="button" disabled aria-label="Record and repeat sentence" title="Listen first to enable Repeat"><svg class="icon-repeat-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><svg class="icon-repeat-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><svg class="icon-repeat-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button></span></span><span class="tts-time-display" hidden>0:00 / 0:00</span></div>
+        <div class="tts-waveform-panel" hidden><div class="tts-waveform-stage"><canvas class="tts-waveform-canvas" aria-label="Audio waveform"></canvas></div><div class="tts-waveform-controls"><button class="btn-tts-rerecord" type="button" hidden aria-label="Re-record your take" title="Re-record (R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button><button class="btn-tts-speed" type="button" title="Playback speed" aria-label="Playback speed">1.0x</button></div></div>
       </div>`;
   }
   
@@ -1790,7 +1790,6 @@ const MIN_LOOP_SPAN_S = 0.15;
 const REPEAT_MIN_AUTO_STOP_S = 4.0;
 const REPEAT_AUTO_STOP_RATIO = 1.3;
 const REPEAT_AUTO_STOP_BUFFER_S = 1.5;
-const REPEAT_HOLD_DURATION_MS = 800;
 const RECORDING_WAV_SAMPLE_RATE = 16000;
 
 let currentAudio = null;
@@ -1844,6 +1843,7 @@ const waveformState = {
   panelEl:           null,
   stageEl:           null,
   canvasEl:          null,
+  rerecordBtnEl:     null,
   speedBtnEl:        null,
 };
 
@@ -1954,8 +1954,7 @@ function syncRepeatButtonUI() {
 
     btn.disabled = !isActiveBlock;
     if (!isActiveBlock) {
-      btn.classList.remove('repeat-has-recording', 'repeat-recording', 'repeat-playing', 'btn--holding', 'btn--fulfilled');
-      btn.style.setProperty('--hold-progress', '0');
+      btn.classList.remove('repeat-has-recording', 'repeat-recording', 'repeat-playing');
       btn.title = 'Listen first to enable Repeat';
       btn.setAttribute('aria-label', 'Listen first to enable Repeat');
       return;
@@ -1976,19 +1975,29 @@ function syncRepeatButtonUI() {
     btn.classList.toggle('repeat-playing', isPlayingRec);
 
     if (isRec) {
-      btn.title = 'Recording... Click to stop early';
+      btn.title = 'Recording... Click or press Space/R to stop early';
       btn.setAttribute('aria-label', 'Stop recording');
     } else if (isPlayingRec) {
-      btn.title = 'Pause your recording · Hold to re-record';
+      btn.title = 'Pause your recording';
       btn.setAttribute('aria-label', 'Pause your recording');
     } else if (hasRec) {
-      btn.title = 'Play your recording · Hold to re-record';
+      btn.title = 'Play your recording';
       btn.setAttribute('aria-label', 'Play your recording');
     } else {
-      btn.title = 'Record yourself repeating this sentence';
+      btn.title = 'Record yourself repeating this sentence (R)';
       btn.setAttribute('aria-label', 'Record yourself repeating this sentence');
     }
   });
+
+  if (waveformState.rerecordBtnEl) {
+    const showRerecord = (
+      waveformState.isReady &&
+      !waveformState.loading &&
+      !waveformState.isRecording &&
+      waveformState.hasRecording
+    );
+    waveformState.rerecordBtnEl.hidden = !showRerecord;
+  }
 
   if (waveformState.rewrittenEl) {
     const ttsPlaying = (
@@ -2887,6 +2896,7 @@ function mountWaveformOnBlock(sentenceIdx, text) {
   const panelEl = blockEl.querySelector('.tts-waveform-panel');
   const stageEl = panelEl?.querySelector('.tts-waveform-stage') || null;
   const canvasEl = panelEl?.querySelector('.tts-waveform-canvas') || null;
+  const rerecordBtnEl = panelEl?.querySelector('.btn-tts-rerecord') || null;
   const speedBtnEl = panelEl?.querySelector('.btn-tts-speed') || null;
 
   waveformState.sentenceIndex = sentenceIdx;
@@ -2898,6 +2908,7 @@ function mountWaveformOnBlock(sentenceIdx, text) {
   waveformState.panelEl = panelEl;
   waveformState.stageEl = stageEl;
   waveformState.canvasEl = canvasEl;
+  waveformState.rerecordBtnEl = rerecordBtnEl;
   waveformState.speedBtnEl = speedBtnEl;
   waveformState.lastTimeText = '';
 
@@ -2929,6 +2940,7 @@ function rebindWaveformDOMAfterRender() {
   const panelEl = blockEl.querySelector('.tts-waveform-panel');
   const stageEl = panelEl?.querySelector('.tts-waveform-stage') || null;
   const canvasEl = panelEl?.querySelector('.tts-waveform-canvas') || null;
+  const rerecordBtnEl = panelEl?.querySelector('.btn-tts-rerecord') || null;
   const speedBtnEl = panelEl?.querySelector('.btn-tts-speed') || null;
 
   waveformState.blockEl = blockEl;
@@ -2938,6 +2950,7 @@ function rebindWaveformDOMAfterRender() {
   waveformState.panelEl = panelEl;
   waveformState.stageEl = stageEl;
   waveformState.canvasEl = canvasEl;
+  waveformState.rerecordBtnEl = rerecordBtnEl;
   waveformState.speedBtnEl = speedBtnEl;
   waveformState.lastTimeText = '';
   currentAudioElement = rewrittenEl;
@@ -3054,6 +3067,9 @@ function stopCurrentAudio() {
     waveformState.timeEl.hidden = true;
     waveformState.timeEl.textContent = '0:00 / 0:00';
   }
+  if (waveformState.rerecordBtnEl) {
+    waveformState.rerecordBtnEl.hidden = true;
+  }
   if (waveformState.panelEl) {
     waveformState.panelEl.hidden = true;
   }
@@ -3083,6 +3099,7 @@ function stopCurrentAudio() {
   waveformState.panelEl = null;
   waveformState.stageEl = null;
   waveformState.canvasEl = null;
+  waveformState.rerecordBtnEl = null;
   waveformState.speedBtnEl = null;
 
   syncRepeatButtonUI();
@@ -3657,15 +3674,6 @@ function handleRepeatShortClick(sentenceIdx) {
     return;
   }
   toggleWaveformPlayPause();
-}
-
-function handleRepeatLongPress(sentenceIdx) {
-  if (!AppState.inRewriteMode || AppState.inRecallMode) return;
-  if (waveformState.sentenceIndex !== sentenceIdx || !waveformState.isReady || waveformState.loading) {
-    return;
-  }
-  if (waveformState.isRecording) return;
-  startRepeatRecording(sentenceIdx);
 }
 
 // Pre-warm Web Speech API voices to ensure they are loaded when needed
@@ -4797,7 +4805,7 @@ async function writeTextToClipboard(textToCopy) {
   return copied;
 }
 
-async function copyRewrittenSentence(text, btnEl) {
+async function copyRewrittenSentence(text, targetEl) {
   const clean = (text || '').trim();
   if (!clean) {
     showToast('Nothing to copy yet, partner.', 'info');
@@ -4808,12 +4816,12 @@ async function copyRewrittenSentence(text, btnEl) {
     showToast('Could not copy to clipboard.', 'error');
     return;
   }
-  if (btnEl) {
-    btnEl.classList.add('copied');
-    clearTimeout(btnEl._copyTimer);
-    btnEl._copyTimer = setTimeout(() => {
-      btnEl.classList.remove('copied');
-    }, 1500);
+  if (targetEl) {
+    targetEl.classList.add('sentence-copied');
+    clearTimeout(targetEl._copyTimer);
+    targetEl._copyTimer = setTimeout(() => {
+      targetEl.classList.remove('sentence-copied');
+    }, 700);
   }
   showToast('Sentence copied to clipboard.', 'success');
 }
@@ -5885,7 +5893,6 @@ function setupEventListeners() {
     if (
       e.target.closest('.mark-applied-fix') ||
       e.target.closest('mark[data-error-index]') ||
-      e.target.closest('.btn-sentence-copy') ||
       e.target.closest('.btn-tts-play') ||
       e.target.closest('.btn-tts-repeat') ||
       e.target.closest('.tts-waveform-panel')
@@ -5912,115 +5919,30 @@ function setupEventListeners() {
     }
   });
 
-  // --- Delegated Long-Press for Repeat button (hold 800ms to re-record) ---
-  let _repeatHoldRaf = null;
-  let _repeatHoldStart = null;
-  let _repeatHoldBtn = null;
-  let _repeatHoldIdx = null;
-  let _repeatHoldTriggered = false;
-  let _repeatSuppressNextClick = false;
+  // --- Double-click rewritten sentence (.interleaved-rewritten) to copy ---
+  DOM.highlightLayer?.addEventListener('dblclick', (e) => {
+    if (!AppState.inRewriteMode || AppState.inRecallMode) return;
+    if (e.target.closest('button')) return;
+    const rewrittenEl = e.target.closest('.interleaved-rewritten');
+    if (!rewrittenEl) return;
 
-  const cancelRepeatHold = (triggerTapOnTouchEnd = false, ev = null) => {
-    const btn = _repeatHoldBtn;
-    const idx = _repeatHoldIdx;
-    const wasTriggered = _repeatHoldTriggered;
-
-    if (_repeatHoldRaf !== null) {
-      cancelAnimationFrame(_repeatHoldRaf);
-      _repeatHoldRaf = null;
+    e.stopPropagation();
+    const blockEl = rewrittenEl.closest('.interleaved-block');
+    let text = '';
+    if (blockEl) {
+      const idx = parseInt(blockEl.getAttribute('data-index'), 10);
+      text = (AppState.rewriteSentences[idx]?.rewritten || '').trim();
     }
-    _repeatHoldStart = null;
-    _repeatHoldBtn = null;
-    _repeatHoldIdx = null;
-    _repeatHoldTriggered = false;
-
-    if (btn) {
-      btn.classList.remove('btn--holding');
-      if (!wasTriggered) {
-        btn.style.setProperty('--hold-progress', '0');
-        if (triggerTapOnTouchEnd && idx !== null && !btn.disabled) {
-          if (ev) ev.preventDefault();
-          _repeatSuppressNextClick = true;
-          activateRewriteBlock(idx, false);
-          handleRepeatShortClick(idx);
-          setTimeout(() => { _repeatSuppressNextClick = false; }, 350);
-        }
-      }
+    if (!text) {
+      const textEl = rewrittenEl.querySelector('.interleaved-rewritten-text') || rewrittenEl;
+      text = textEl.textContent.trim();
     }
-  };
-
-  const stepRepeatHold = (timestamp) => {
-    if (!_repeatHoldBtn) return;
-    if (!_repeatHoldStart) _repeatHoldStart = timestamp;
-    const elapsed = timestamp - _repeatHoldStart;
-    const progress = Math.min(elapsed / REPEAT_HOLD_DURATION_MS, 1);
-    _repeatHoldBtn.style.setProperty('--hold-progress', String(progress));
-
-    if (progress < 1) {
-      _repeatHoldRaf = requestAnimationFrame(stepRepeatHold);
-    } else {
-      const btn = _repeatHoldBtn;
-      const idx = _repeatHoldIdx;
-      _repeatHoldTriggered = true;
-      _repeatSuppressNextClick = true;
-      _repeatHoldRaf = null;
-      _repeatHoldStart = null;
-      _repeatHoldBtn = null;
-      _repeatHoldIdx = null;
-
-      btn.classList.remove('btn--holding');
-      btn.classList.add('btn--fulfilled');
-      setTimeout(() => {
-        btn.classList.remove('btn--fulfilled');
-        btn.style.setProperty('--hold-progress', '0');
-      }, 300);
-      setTimeout(() => { _repeatSuppressNextClick = false; }, 400);
-
-      if (idx !== null) {
-        activateRewriteBlock(idx, false);
-        handleRepeatLongPress(idx);
-      }
+    if (text) {
+      try {
+        window.getSelection?.()?.removeAllRanges?.();
+      } catch (_) {}
+      copyRewrittenSentence(text, rewrittenEl);
     }
-  };
-
-  const startRepeatHold = (e) => {
-    if (e.type === 'mousedown' && e.button !== 0) return;
-    const btn = e.target.closest('.btn-tts-repeat');
-    if (!btn || btn.disabled || !AppState.inRewriteMode || AppState.inRecallMode) return;
-    const blockEl = btn.closest('.interleaved-block');
-    if (!blockEl) return;
-    const idx = parseInt(blockEl.getAttribute('data-index'), 10);
-    if (Number.isNaN(idx) || waveformState.sentenceIndex !== idx) return;
-
-    // Only engage hold-to-re-record when a recording already exists and we are not recording
-    if (waveformState.isRecording || !waveformState.hasRecording) return;
-
-    cancelRepeatHold(false);
-    _repeatHoldBtn = btn;
-    _repeatHoldIdx = idx;
-    _repeatHoldTriggered = false;
-    _repeatHoldStart = null;
-    btn.classList.add('btn--holding');
-    btn.classList.remove('btn--fulfilled');
-    _repeatHoldRaf = requestAnimationFrame(stepRepeatHold);
-  };
-
-  DOM.highlightLayer?.addEventListener('mousedown', startRepeatHold);
-  DOM.highlightLayer?.addEventListener('touchstart', startRepeatHold, { passive: true });
-  document.addEventListener('mouseup', () => { if (_repeatHoldBtn) cancelRepeatHold(false); });
-  DOM.highlightLayer?.addEventListener('touchend', (e) => {
-    if (_repeatHoldBtn) cancelRepeatHold(true, e);
-  });
-  DOM.highlightLayer?.addEventListener('mouseout', (e) => {
-    if (!_repeatHoldBtn) return;
-    if (e.target === _repeatHoldBtn || _repeatHoldBtn.contains(e.target)) {
-      if (!e.relatedTarget || !_repeatHoldBtn.contains(e.relatedTarget)) {
-        cancelRepeatHold(false);
-      }
-    }
-  });
-  DOM.highlightLayer?.addEventListener('touchcancel', () => {
-    if (_repeatHoldBtn) cancelRepeatHold(false);
   });
 
   // --- Waveform pointer scrubbing ---
@@ -6146,6 +6068,16 @@ function setupEventListeners() {
       return;
     }
 
+    // Clicked Re-record mic button inside the open waveform panel
+    const rerecordBtn = e.target.closest('.btn-tts-rerecord');
+    if (rerecordBtn) {
+      e.stopPropagation();
+      if (waveformState.sentenceIndex !== null && !waveformState.isRecording) {
+        startRepeatRecording(waveformState.sentenceIndex);
+      }
+      return;
+    }
+
     // Clicked playback speed button inside the open waveform panel
     const speedBtn = e.target.closest('.btn-tts-speed');
     if (speedBtn) {
@@ -6168,35 +6100,10 @@ function setupEventListeners() {
       return;
     }
 
-    // Clicked the per-sentence Copy button left of the speaker icon
-    const copySentenceBtn = e.target.closest('.btn-sentence-copy');
-    if (copySentenceBtn) {
-      e.stopPropagation();
-      const blockEl = copySentenceBtn.closest('.interleaved-block');
-      const rewrittenEl = copySentenceBtn.closest('.interleaved-rewritten');
-      let text = '';
-      if (blockEl) {
-        const idx = parseInt(blockEl.getAttribute('data-index'), 10);
-        text = (AppState.rewriteSentences[idx]?.rewritten || '').trim();
-      }
-      if (!text && rewrittenEl) {
-        const textEl = rewrittenEl.querySelector('.interleaved-rewritten-text') || rewrittenEl;
-        text = textEl.textContent.trim();
-      }
-      if (text) {
-        copyRewrittenSentence(text, copySentenceBtn);
-      }
-      return;
-    }
-
     // Clicked the Repeat shadowing button right of the speaker icon
     const repeatBtn = e.target.closest('.btn-tts-repeat');
     if (repeatBtn) {
       e.stopPropagation();
-      if (_repeatSuppressNextClick) {
-        _repeatSuppressNextClick = false;
-        return;
-      }
       if (repeatBtn.disabled) return;
       const blockEl = repeatBtn.closest('.interleaved-block');
       if (blockEl) {
@@ -6286,6 +6193,18 @@ function setupEventListeners() {
     }
 
     const lower = key ? key.toLowerCase() : '';
+    if (lower === 'r') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      if (waveformState.isRecording) {
+        stopRepeatRecording(true);
+      } else if (waveformState.sentenceIndex !== null && !waveformState.loading) {
+        startRepeatRecording(waveformState.sentenceIndex);
+      }
+      return;
+    }
+
     if (lower === 'a' || lower === 'b' || lower === 'x') {
       e.preventDefault();
       e.stopPropagation();

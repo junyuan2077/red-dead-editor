@@ -14,7 +14,7 @@ Red Dead Editor is a single-page web application (SPA) paired with a FastAPI bac
 2. **Rewrite (Interleaved Comparison, Shadowing & Memory Recall)**
    - Provides sentence-by-sentence rewrites with explanations of each improvement.
    - Displays an interleaved original vs. rewritten comparison view while keeping your underlying draft intact.
-   - Each rewritten sentence includes inline **Copy**, **Listen (Speaker)**, and **Repeat (Shadowing)** controls.
+   - Each rewritten sentence includes inline **Listen (Speaker)** and **Repeat (Shadowing)** controls, and double-clicking any rewritten sentence copies it to the clipboard.
    - Includes **Recall Mode** to practice writing rewritten sentences from memory line by line (`Enter` to grade, press `Enter` twice on an empty line to reveal), with word-level diff grading and a live accuracy/mistake tally in the sidebar.
 
 3. **Hone (Narrative Polish & Commentary)**
@@ -24,9 +24,9 @@ Red Dead Editor is a single-page web application (SPA) paired with a FastAPI bac
 
 4. **Text-to-Speech & Repeat Shadowing (Gemini TTS, Waveform Comparison & A-B Looping)**
    - Synthesizes expressive old-world narration via **Gemini 3.8 Flash TTS** (`Leda` voice) with style steering.
-   - Includes an inline **waveform scrubber**, playback speed selector (`0.5x`–`1.5x`), and **A-B loop shadowing** shortcuts (`Space` play/pause or stop recording, `A`/`B` set loop bounds, `X` clear loop).
+   - Includes an inline **waveform scrubber**, playback speed selector (`0.5x`–`1.5x`), and **A-B loop & recording shadowing** shortcuts (`Space` play/pause or stop recording, `R` record/re-record or stop, `A`/`B` set loop bounds, `X` clear loop).
    - **Repeat Shadowing Recorder**: Enabled once a sentence's original TTS waveform is loaded. Records in silence with wired-earbud-friendly mic settings (`noiseSuppression` on, aggressive `echoCancellation`/`autoGainControl` off), streams live voice bars over the dimmed original waveform, and auto-stops at `max(4s, 1.3× original + 1.5s)` (or earlier on click).
-   - **Layered Waveform Comparison**: Clicking Repeat plays back your take in chalk-ivory layered over the dimmed gold original on a shared real-time axis (with scrubbing, speed, and A-B looping on both tracks). Long-press Repeat (`800ms`) to re-record; each sentence stores 0 or 1 take encoded as universal 16 kHz WAV and synced per user in SQLite (`user_recordings`) plus browser IndexedDB.
+   - **Layered Waveform Comparison**: Clicking Repeat plays back your take in chalk-ivory layered over the dimmed gold original on a shared real-time axis (with scrubbing, speed, and A-B looping on both tracks). Once a take exists, click the **Re-record** mic button beside `1.0x` (or press `R`) to record a fresh take; leading/excess trailing silence is auto-trimmed and each sentence stores 0 or 1 take as universal 16 kHz WAV synced per user in SQLite (`user_recordings`) plus browser IndexedDB.
    - Caches generated TTS audio across three tiers: browser IndexedDB (`rdo_audio_cache`), server in-memory LRU (`TTS_CACHE_MAX_ITEMS`), and persistent global SQLite storage (`tts_cache` in `data/rde.sqlite3`) so any sentence only hits the Gemini TTS API once.
 
 5. **Invite-Only Accounts & Cloud Persistence**

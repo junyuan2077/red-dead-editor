@@ -1892,6 +1892,49 @@ body::after {
   height: 100%;
 }
 
+.tts-waveform-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.btn-tts-rerecord {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--parchment);
+  opacity: 0.78;
+  background: transparent;
+  border: 1px solid rgba(199, 164, 74, 0.22);
+  border-radius: 50%;
+  cursor: pointer;
+  transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast);
+}
+
+.btn-tts-rerecord[hidden] {
+  display: none !important;
+}
+
+.btn-tts-rerecord svg {
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+
+.btn-tts-rerecord:hover,
+.btn-tts-rerecord:focus-visible {
+  opacity: 1;
+  color: #ff9a9a;
+  background: rgba(244, 106, 106, 0.14);
+  border-color: rgba(244, 106, 106, 0.55);
+  transform: scale(1.06);
+  outline: none;
+}
+
 .btn-tts-speed {
   flex-shrink: 0;
   min-width: 40px;
@@ -1947,16 +1990,15 @@ body::after {
   white-space: pre-wrap;
 }
 
-/* --- Inline Rewritten Sentence Actions: [Copy] [Speaker] [Repeat] --- */
+/* --- Inline Rewritten Sentence Actions: [Speaker] [Repeat] --- */
 .interleaved-sentence-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   margin-left: 8px;
   vertical-align: middle;
 }
 
-.btn-sentence-copy,
 .btn-tts-play,
 .btn-tts-repeat {
   position: relative;
@@ -1975,14 +2017,9 @@ body::after {
   border-radius: 50%;
   cursor: pointer;
   opacity: 0.72;
-  overflow: hidden;
   transition: color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
 }
 
-.interleaved-block:hover .btn-sentence-copy,
-.interleaved-block.active-block .btn-sentence-copy,
-.btn-sentence-copy:hover,
-.btn-sentence-copy:focus-visible,
 .interleaved-block:hover .btn-tts-play,
 .interleaved-block.active-block .btn-tts-play,
 .btn-tts-play:hover,
@@ -1996,42 +2033,24 @@ body::after {
   border-color: rgba(199, 164, 74, 0.55);
 }
 
-.btn-sentence-copy:hover,
 .btn-tts-play:hover,
 .btn-tts-repeat:not(:disabled):hover {
   background: rgba(199, 164, 74, 0.2);
   transform: scale(1.06);
 }
 
-.btn-sentence-copy svg,
 .btn-tts-play svg,
 .btn-tts-repeat svg {
-  position: relative;
-  z-index: 2;
   width: 14px;
   height: 14px;
   pointer-events: none;
 }
 
-/* Per-sentence Copy button feedback */
-.btn-sentence-copy .icon-copy-check {
-  display: none;
-}
-
-.btn-sentence-copy.copied {
-  opacity: 1;
-  color: var(--ink);
-  background: var(--gold);
-  border-color: var(--gold-light);
-  box-shadow: 0 0 10px rgba(199, 164, 74, 0.4);
-}
-
-.btn-sentence-copy.copied .icon-copy-default {
-  display: none;
-}
-
-.btn-sentence-copy.copied .icon-copy-check {
-  display: block;
+/* Double-click copy feedback flash */
+.interleaved-rewritten.sentence-copied {
+  background: rgba(199, 164, 74, 0.28) !important;
+  border-left-color: var(--gold-light) !important;
+  box-shadow: 0 0 14px rgba(199, 164, 74, 0.3);
 }
 
 /* Speaker play/pause icon toggle */
@@ -2060,28 +2079,6 @@ body::after {
   border-color: rgba(199, 164, 74, 0.14);
   cursor: not-allowed;
   transform: none;
-}
-
-.btn-repeat-hold-progress {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  background: var(--err-grammar);
-  opacity: 0.45;
-  pointer-events: none;
-  transform: scaleY(var(--hold-progress, 0));
-  transform-origin: bottom;
-  transition: transform 0.05s linear;
-}
-
-.btn-tts-repeat.btn--holding {
-  transform: scale(0.94);
-  border-color: var(--err-grammar) !important;
-  box-shadow: 0 0 12px rgba(244, 106, 106, 0.4);
-}
-
-.btn-tts-repeat.btn--fulfilled {
-  animation: btn-flash 0.3s ease-out;
 }
 
 .btn-tts-repeat.repeat-has-recording {

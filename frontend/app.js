@@ -1784,6 +1784,19 @@ class AudioCache {
       }
     }
   }
+
+  /** Remove an entry from both memory and IndexedDB. */
+  delete(key) {
+    this._map.delete(key);
+    if (this._db) {
+      try {
+        const tx = this._db.transaction(this._storeName, 'readwrite');
+        tx.objectStore(this._storeName).delete(key);
+      } catch (err) {
+        console.warn('[AudioCache] IndexedDB delete failed:', err.message);
+      }
+    }
+  }
 }
 
 const audioCache = new AudioCache();
@@ -3279,7 +3292,7 @@ function toggleWaveformPlayPause() {
     if (currentAudio.currentTime < waveformState.loopA || currentAudio.currentTime >= waveformState.loopB - 0.02) {
       currentAudio.currentTime = waveformState.loopA;
     }
-  } else if (dur > 0 && currentAudio.currentTime >= dur - 0.03) {
+  } else if (currentAudio.ended || (dur > 0 && currentAudio.currentTime >= dur - 0.03)) {
     currentAudio.currentTime = 0;
   }
   startActiveAudioPlayback();
@@ -3453,6 +3466,21 @@ async function loadSavedRecordingForActiveSentence(requestId, text) {
     if (isStale()) return;
 
     if (res.status === 204) {
+      if (hydratedLocalBlob || audioCache.has(recKey)) {
+        audioCache.delete(recKey);
+      }
+      if (waveformState.hasRecording) {
+        waveformState.userBlob = null;
+        waveformState.userRawBins = null;
+        waveformState.userDuration = 0;
+        waveformState.hasRecording = false;
+        if (waveformState.activeTrack === 'recording') {
+          loadActiveTrackAudio('tts', { autoPlay: false });
+        } else {
+          syncRepeatButtonUI();
+          drawWaveformCanvas();
+        }
+      }
       return;
     }
     if (!res.ok) return;

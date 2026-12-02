@@ -94,6 +94,7 @@ function initDOMReferences() {
   DOM.btnNewEntry     = document.getElementById('btn-new-entry');
   DOM.btnCopyText     = document.getElementById('btn-copy-text');
   DOM.btnRecallToggle = document.getElementById('btn-recall-toggle');
+  DOM.btnRecallUndo   = document.getElementById('btn-recall-undo');
   DOM.btnRecallReset  = document.getElementById('btn-recall-reset');
 
   // Sidebars
@@ -513,6 +514,7 @@ const RECALL_CONTRACTIONS = {
 };
 
 let _recallEmptyEnterArmed = false;
+let _recallInputDirty = false;
 
 function normalizeRecallQuotes(str) {
   return (str || '')
@@ -886,6 +888,15 @@ function syncRecallHeaderButtons() {
     DOM.btnRecallToggle.classList.toggle('active', inRecall);
     DOM.btnRecallToggle.setAttribute('aria-pressed', String(inRecall));
   }
+  if (DOM.btnRecallUndo) {
+    DOM.btnRecallUndo.hidden = !inRecall;
+    const targets = getRecallTargetSentences();
+    const gradedCount = Math.min(
+      targets.length,
+      Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts.length : 0
+    );
+    DOM.btnRecallUndo.disabled = gradedCount === 0;
+  }
   if (DOM.btnRecallReset) {
     DOM.btnRecallReset.hidden = !inRecall;
     const hasProgress = (AppState.recallAttempts && AppState.recallAttempts.length > 0) ||
@@ -929,6 +940,7 @@ function autoResizeRecallInput(inputEl) {
 function renderRecallSheet(options = {}) {
   if (!DOM.highlightLayer) return;
 
+  _recallInputDirty = false;
   const targets = getRecallTargetSentences();
   const total = targets.length;
   const attempts = Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts : [];
@@ -939,12 +951,22 @@ function renderRecallSheet(options = {}) {
   for (let i = 0; i < gradedCount; i++) {
     const userText = attempts[i]?.userText ?? '';
     const graded = gradeRecallAttempt(userText, targets[i]);
+    const undoLabel = i === gradedCount - 1
+      ? `Undo sentence ${i + 1}`
+      : `Undo back to sentence ${i + 1}`;
+    const undoBtnHtml = `<button type="button" class="recall-undo-btn" data-recall-undo="${i}" title="${undoLabel}" aria-label="${undoLabel}">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 14L4 9l5-5"/>
+        <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/>
+      </svg>
+    </button>`;
 
     if (graded.perfect) {
       html += `
         <div class="recall-graded-item recall-graded-perfect" data-recall-index="${i}">
           <span class="recall-index">${i + 1}.</span>
           <div class="recall-perfect-line">${escapeHTML(userText.trim())}<span class="recall-perfect-mark" title="Spotless recall" aria-label="Correct">✓</span></div>
+          ${undoBtnHtml}
         </div>`;
     } else if (graded.skipped) {
       html += `
@@ -954,6 +976,7 @@ function renderRecallSheet(options = {}) {
             <div class="recall-skipped-top">∧ Blank — revealed sentence:</div>
             <div class="recall-skipped-bottom">${escapeHTML(graded.targetCleanText)}</div>
           </div>
+          ${undoBtnHtml}
         </div>`;
     } else {
       const tokensHtml = graded.ops.map((op) => {
@@ -973,6 +996,7 @@ function renderRecallSheet(options = {}) {
         <div class="recall-graded-item recall-graded-errors" data-recall-index="${i}">
           <span class="recall-index">${i + 1}.</span>
           <div class="recall-tokens-flow">${tokensHtml}</div>
+          ${undoBtnHtml}
         </div>`;
     }
   }
@@ -1201,6 +1225,7 @@ function exitRecallMode(restoreRewriteView = true) {
   }
   AppState.inRecallMode = false;
   _recallEmptyEnterArmed = false;
+  _recallInputDirty = false;
   DOM.journalContainer?.classList.remove('view-recall');
   updateRewriteBannerText();
   syncRecallHeaderButtons();
@@ -1227,6 +1252,42 @@ function toggleRecallMode() {
   } else {
     enterRecallMode();
   }
+}
+
+function undoRecallFrom(targetIndex) {
+  if (!AppState.inRewriteMode || !AppState.inRecallMode) return;
+  const targets = getRecallTargetSentences();
+  const attempts = Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts : [];
+  const gradedCount = Math.min(targets.length, attempts.length);
+  if (gradedCount === 0) return;
+
+  const idx = Math.max(0, Math.min(targetIndex, gradedCount - 1));
+  const undoneAttempt = attempts[idx];
+  AppState.recallAttempts = attempts.slice(0, idx);
+  AppState.recallDraft = undoneAttempt?.userText ?? '';
+  _recallEmptyEnterArmed = false;
+
+  updateRewriteBannerText();
+  syncRecallHeaderButtons();
+  renderRecallSheet({ scrollToActive: true });
+  renderRecallSidebar();
+  saveActiveSession();
+  autoSaveEntry();
+
+  const undoneCount = gradedCount - idx;
+  if (undoneCount === 1) {
+    showToast(`Undid sentence ${idx + 1} — ready to re-enter.`, 'info');
+  } else {
+    showToast(`Undid ${undoneCount} sentences — back to sentence ${idx + 1}.`, 'info');
+  }
+}
+
+function undoLastRecallLine() {
+  const targets = getRecallTargetSentences();
+  const attempts = Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts : [];
+  const gradedCount = Math.min(targets.length, attempts.length);
+  if (gradedCount === 0) return;
+  undoRecallFrom(gradedCount - 1);
 }
 
 function resetRecallSession() {
@@ -6073,6 +6134,7 @@ function setupEventListeners() {
   DOM.btnNewEntry?.addEventListener('click', newEntry);
   DOM.btnCopyText?.addEventListener('click', copyCurrentText);
   DOM.btnRecallToggle?.addEventListener('click', toggleRecallMode);
+  DOM.btnRecallUndo?.addEventListener('click', undoLastRecallLine);
   DOM.btnRecallReset?.addEventListener('click', resetRecallSession);
 
   // --- Sidebar toggles ---
@@ -6304,6 +6366,7 @@ function setupEventListeners() {
   DOM.highlightLayer?.addEventListener('input', (e) => {
     const recallInput = e.target.closest('#recall-input');
     if (!recallInput || !AppState.inRecallMode) return;
+    _recallInputDirty = true;
     autoResizeRecallInput(recallInput);
     AppState.recallDraft = recallInput.value;
     if (_recallEmptyEnterArmed && recallInput.value.trim()) {
@@ -6325,12 +6388,32 @@ function setupEventListeners() {
       e.preventDefault();
       e.stopPropagation();
       submitCurrentRecallLine();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !e.isComposing) {
+      if (!_recallInputDirty && !recallInput.value) {
+        const attempts = Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts : [];
+        if (attempts.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          undoLastRecallLine();
+        }
+      }
     }
   });
 
   // --- Delegated click: Undo applied fix, open mobile popover on tap, or select rewritten sentence ---
   DOM.highlightLayer?.addEventListener('click', (e) => {
     if (AppState.inRewriteMode && AppState.inRecallMode) {
+      const undoBtn = e.target.closest('.recall-undo-btn[data-recall-undo]');
+      if (undoBtn) {
+        e.stopPropagation();
+        const idx = parseInt(undoBtn.getAttribute('data-recall-undo'), 10);
+        if (!Number.isNaN(idx)) {
+          undoRecallFrom(idx);
+        }
+        return;
+      }
       if (!e.target.closest('#recall-input') && !e.target.closest('.recall-graded-item')) {
         const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
         if (!selection || selection.isCollapsed) {
@@ -6582,6 +6665,20 @@ function setupEventListeners() {
     if ((e.ctrlKey || e.metaKey) && e.key === 'e') {
       e.preventDefault();
       evaluate();
+    }
+
+    // Ctrl+Z / Cmd+Z — Undo last graded Recall sentence when not actively editing text
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !e.isComposing) {
+      if (AppState.inRewriteMode && AppState.inRecallMode) {
+        const inEditable = e.target?.closest?.('input, textarea, select, [contenteditable="true"]');
+        if (!inEditable) {
+          const attempts = Array.isArray(AppState.recallAttempts) ? AppState.recallAttempts : [];
+          if (attempts.length > 0) {
+            e.preventDefault();
+            undoLastRecallLine();
+          }
+        }
+      }
     }
 
     // Escape — Close sidebars

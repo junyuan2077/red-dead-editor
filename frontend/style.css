@@ -2241,6 +2241,44 @@ body::after {
   background-color: rgba(199, 164, 74, 0.14);
 }
 
+.recall-undo-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-top: 2px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.35;
+  cursor: pointer;
+  transition: opacity var(--transition-fast), color var(--transition-fast), background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.recall-graded-item:hover .recall-undo-btn,
+.recall-graded-item:focus-within .recall-undo-btn {
+  opacity: 0.85;
+}
+
+.recall-undo-btn:hover,
+.recall-undo-btn:focus-visible {
+  opacity: 1 !important;
+  color: var(--gold-light);
+  background: rgba(199, 164, 74, 0.14);
+  border-color: rgba(199, 164, 74, 0.4);
+  outline: none;
+}
+
+@media (hover: none) {
+  .recall-undo-btn {
+    opacity: 0.7;
+  }
+}
+
 .recall-index {
   flex: 0 0 auto;
   min-width: 1.5em;

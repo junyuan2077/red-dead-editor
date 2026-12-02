@@ -1797,10 +1797,40 @@ body::after {
 }
 
 .interleaved-original {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
   font-size: 1.05em;
   line-height: var(--editor-line-height) !important;
   padding: 0 var(--space-sm) !important;
   color: var(--text-light);
+}
+
+.interleaved-original-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.interleaved-sentence-counter {
+  flex-shrink: 0;
+  margin-left: auto;
+  font-family: 'RedDeadText', 'Georgia', serif;
+  font-style: normal;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--text-muted);
+  opacity: 0.72;
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.interleaved-block.active-block .interleaved-sentence-counter {
+  color: var(--parchment-dark);
+  opacity: 0.9;
 }
 
 .interleaved-rewritten {

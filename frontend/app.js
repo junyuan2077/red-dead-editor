@@ -405,7 +405,7 @@ function renderInterleavedRewrite(text, errors, appliedFixes) {
       <div class="interleaved-block${isActive ? ' active-block' : ''}" data-index="${i}">
         <div class="interleaved-original"><span class="interleaved-original-text">${originalHtml}</span>${counterHtml}</div>
         <div class="interleaved-rewritten" tabindex="0"><span class="interleaved-rewritten-main"><span class="interleaved-rewritten-text">${escapeHTML(item.rewritten)}</span><span class="interleaved-sentence-actions"><button class="btn-tts-play" type="button" aria-label="Listen to rewritten sentence" title="Listen"><svg class="icon-tts-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="icon-tts-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button><button class="btn-tts-repeat" type="button" disabled aria-label="Record and repeat sentence" title="Listen first to enable Repeat"><svg class="icon-repeat-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><svg class="icon-repeat-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><svg class="icon-repeat-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button></span></span><span class="tts-time-display" hidden>0:00 / 0:00</span></div>
-        <div class="tts-waveform-panel" hidden><div class="tts-waveform-stage"><canvas class="tts-waveform-canvas" aria-label="Audio waveform"></canvas></div><div class="tts-waveform-controls"><button class="btn-tts-rerecord" type="button" hidden aria-label="Re-record your take" title="Re-record (R)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button><button class="btn-tts-speed" type="button" title="Playback speed" aria-label="Playback speed">1.0x</button></div></div>
+        <div class="tts-waveform-panel" hidden><div class="tts-waveform-stage"><canvas class="tts-waveform-canvas" aria-label="Audio waveform"></canvas></div><div class="tts-waveform-controls"><button class="btn-tts-rerecord" type="button" hidden aria-label="Re-record your take" title="Re-record (V)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button><button class="btn-tts-speed" type="button" title="Playback speed" aria-label="Playback speed">1.0x</button></div></div>
       </div>`;
   }
   
@@ -2105,7 +2105,7 @@ function syncRepeatButtonUI() {
     btn.classList.toggle('repeat-playing', isPlayingRec);
 
     if (isRec) {
-      btn.title = 'Recording... Click or press Space/R to stop early';
+      btn.title = 'Recording... Click or press Space/V to stop early';
       btn.setAttribute('aria-label', 'Stop recording');
     } else if (isPlayingRec) {
       btn.title = 'Pause your recording';
@@ -2114,7 +2114,7 @@ function syncRepeatButtonUI() {
       btn.title = 'Play your recording';
       btn.setAttribute('aria-label', 'Play your recording');
     } else {
-      btn.title = 'Record yourself repeating this sentence (R)';
+      btn.title = 'Record yourself repeating this sentence (V)';
       btn.setAttribute('aria-label', 'Record yourself repeating this sentence');
     }
   });
@@ -6570,16 +6570,26 @@ function setupEventListeners() {
     }
   });
 
-  // --- Waveform, sentence nav (P/N), record (R) & A-B loop keyboard shortcuts ---
+  // --- Waveform, sentence nav (P/N), record (V), recall toggle (R) & A-B loop keyboard shortcuts ---
   document.addEventListener('keydown', (e) => {
-    if (!AppState.authenticated || !AppState.inRewriteMode || AppState.inRecallMode) return;
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (!AppState.authenticated || !AppState.inRewriteMode) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) {
       return;
     }
 
     const key = e.key;
     const lowerKey = key ? key.toLowerCase() : '';
+
+    if (lowerKey === 'r') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      toggleRecallMode();
+      return;
+    }
+
+    if (AppState.inRecallMode) return;
 
     if (lowerKey === 'p' || lowerKey === 'n') {
       e.preventDefault();
@@ -6608,8 +6618,7 @@ function setupEventListeners() {
       return;
     }
 
-    const lower = key ? key.toLowerCase() : '';
-    if (lower === 'r') {
+    if (lowerKey === 'v') {
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
@@ -6623,13 +6632,13 @@ function setupEventListeners() {
       return;
     }
 
-    if (lower === 'a' || lower === 'b' || lower === 'x') {
+    if (lowerKey === 'a' || lowerKey === 'b' || lowerKey === 'x') {
       e.preventDefault();
       e.stopPropagation();
       if (e.repeat) return;
-      if (lower === 'a') {
+      if (lowerKey === 'a') {
         toggleLoopPoint('A');
-      } else if (lower === 'b') {
+      } else if (lowerKey === 'b') {
         toggleLoopPoint('B');
       } else {
         clearABLoop();

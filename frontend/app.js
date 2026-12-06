@@ -1429,9 +1429,10 @@ async function evaluate(force = false) {
     // Cancel any in-flight fix animations before replacing errors
     cancelPendingFixAnimations();
 
-    // Store results in state
-    AppState.errors       = data.errors || [];
+    // Store results in state with fixed issue numbering out of total evaluated issues
+    AppState.errors       = Array.isArray(data.errors) ? data.errors : [];
     AppState.appliedFixes = []; // Reset applied fixes on fresh evaluation
+    ensureIssueNumbers(AppState.errors, AppState.appliedFixes);
     AppState.overallScore = data.score ?? null;
     AppState.summary      = data.summary || '';
     AppState.evaluatedOnce = true;
@@ -4646,10 +4647,61 @@ function autoSaveEntry() {
 }
 
 /**
+ * Assign fixed 1-based issue numbers and total count to evaluated errors
+ * if not already assigned, so numbers never shift as fixes are applied,
+ * dismissed, or reverted.
+ */
+function ensureIssueNumbers(errors, appliedFixes = []) {
+  const errList = Array.isArray(errors) ? errors : [];
+  const fixList = Array.isArray(appliedFixes) ? appliedFixes : [];
+  if (errList.length === 0 && fixList.length === 0) return;
+
+  const allAlreadyNumbered =
+    errList.every((e) => typeof e?.issueNumber === 'number' && typeof e?.totalIssues === 'number') &&
+    fixList.every((f) => typeof f?.originalError?.issueNumber === 'number' && typeof f?.originalError?.totalIssues === 'number');
+  if (allAlreadyNumbered) return;
+
+  const combined = [];
+  errList.forEach((err) => {
+    if (err) combined.push({ start: typeof err.start === 'number' ? err.start : 0, item: err });
+  });
+  fixList.forEach((fix) => {
+    if (fix) {
+      if (!fix.originalError) {
+        fix.originalError = {
+          type: 'grammar',
+          original: fix.original,
+          suggestion: fix.suggestion,
+          explanation: ''
+        };
+      }
+      combined.push({ start: typeof fix.start === 'number' ? fix.start : 0, item: fix.originalError });
+    }
+  });
+
+  combined.sort((a, b) => a.start - b.start);
+  const total = combined.length;
+  combined.forEach((entry, idx) => {
+    if (typeof entry.item.issueNumber !== 'number') {
+      entry.item.issueNumber = idx + 1;
+    }
+    if (typeof entry.item.totalIssues !== 'number') {
+      entry.item.totalIssues = total;
+    }
+  });
+}
+
+/**
  * Render correction cards in the corrections sidebar.
  */
 function renderCorrections(errors, score, summary, triggerStagger = false) {
   if (!DOM.correctionsList) return;
+
+  if (errors === AppState.errors) {
+    ensureIssueNumbers(AppState.errors, AppState.appliedFixes);
+  } else {
+    ensureIssueNumbers(errors, []);
+  }
 
   // Summary text (+ Apply All button when multiple issues remain)
   if (DOM.summaryText) {
@@ -4669,11 +4721,28 @@ function renderCorrections(errors, score, summary, triggerStagger = false) {
     }
   }
 
+  const appliedCount = Array.isArray(AppState.appliedFixes) ? AppState.appliedFixes.length : 0;
+
   if (!errors || errors.length === 0) {
-    DOM.correctionsList.innerHTML = `
-      <div style="padding:24px;text-align:center;color:var(--text-muted);font-size:0.88rem;font-style:italic;">
-        ${score !== null ? 'All clear — ready to Rewrite or Hone, partner!' : 'Evaluate your writing to see corrections here.'}
-      </div>`;
+    if (appliedCount > 0) {
+      const revertLabel = appliedCount === 1 ? 'Revert Fix' : `Revert All (${appliedCount})`;
+      DOM.correctionsList.innerHTML = `
+        <div class="corrections-all-clear">
+          <p class="corrections-all-clear-text">All clear — ready to Rewrite or Hone, partner!</p>
+          <button class="btn btn-revert-all" type="button" data-action="revert-all" title="Undo all applied fixes at once">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 14L4 9l5-5"/>
+              <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/>
+            </svg>
+            <span>${revertLabel}</span>
+          </button>
+        </div>`;
+    } else {
+      DOM.correctionsList.innerHTML = `
+        <div class="corrections-all-clear">
+          <p class="corrections-all-clear-text">${score !== null ? 'All clear — ready to Rewrite or Hone, partner!' : 'Evaluate your writing to see corrections here.'}</p>
+        </div>`;
+    }
     updateButtonStates();
     return;
   }
@@ -4686,9 +4755,11 @@ function renderCorrections(errors, score, summary, triggerStagger = false) {
 
   DOM.correctionsList.innerHTML = errors
     .map((err, i) => {
-      const uid       = ensureErrorUid(err);
-      const typeName  = capitalize(err.type || 'grammar');
-      const typeClass = `error-${(err.type || 'grammar').toLowerCase()}`;
+      const uid         = ensureErrorUid(err);
+      const typeName    = capitalize(err.type || 'grammar');
+      const typeClass   = `error-${(err.type || 'grammar').toLowerCase()}`;
+      const issueNum    = err.issueNumber || (i + 1);
+      const totalIssues = err.totalIssues || errors.length;
 
       const isRestored = AppState.lastRestoredError &&
                          AppState.lastRestoredError.start === err.start &&
@@ -4699,7 +4770,10 @@ function renderCorrections(errors, score, summary, triggerStagger = false) {
 
       return `
         <div class="correction-card ${extraClass}" data-error-index="${i}" data-error-uid="${escapeHTML(uid)}" ${styleAttr}>
-          <span class="error-badge ${typeClass}">${typeName}</span>
+          <div class="correction-card-header">
+            <span class="error-badge ${typeClass}">${typeName}</span>
+            <span class="correction-card-counter" aria-label="Issue ${issueNum} of ${totalIssues}">${issueNum} / ${totalIssues}</span>
+          </div>
           <div class="correction-original"><del>${escapeHTML(err.original || '')}</del></div>
           <div class="correction-suggestion"><ins>${escapeHTML(err.suggestion || '')}</ins></div>
           <p class="correction-explanation">${escapeHTML(err.explanation || '')}</p>
@@ -4759,13 +4833,21 @@ function renderSingleCorrectionCard(err, index) {
     DOM.summaryText.innerHTML = `<p><strong>Reviewing Correction</strong></p>`;
   }
 
-  const uid       = ensureErrorUid(err);
-  const typeName  = capitalize(err.type || 'grammar');
-  const typeClass = `error-${(err.type || 'grammar').toLowerCase()}`;
+  const uid         = ensureErrorUid(err);
+  const typeName    = capitalize(err.type || 'grammar');
+  const typeClass   = `error-${(err.type || 'grammar').toLowerCase()}`;
+  const issueNum    = err.issueNumber || (typeof index === 'number' && index >= 0 ? index + 1 : null);
+  const totalIssues = err.totalIssues || (AppState.errors ? AppState.errors.length : 0);
+  const counterHtml = (issueNum && totalIssues > 0)
+    ? `<span class="correction-card-counter" aria-label="Issue ${issueNum} of ${totalIssues}">${issueNum} / ${totalIssues}</span>`
+    : '';
 
   DOM.correctionsList.innerHTML = `
     <div class="correction-card" data-error-index="${index}" data-error-uid="${escapeHTML(uid)}">
-      <span class="error-badge ${typeClass}">${typeName}</span>
+      <div class="correction-card-header">
+        <span class="error-badge ${typeClass}">${typeName}</span>
+        ${counterHtml}
+      </div>
       <div class="correction-original"><del>${escapeHTML(err.original || '')}</del></div>
       <div class="correction-suggestion"><ins>${escapeHTML(err.suggestion || '')}</ins></div>
       <p class="correction-explanation">${escapeHTML(err.explanation || '')}</p>
@@ -5280,23 +5362,16 @@ async function copyCurrentText() {
 }
 
 /**
- * Undo an applied fix, restoring the original text and error state.
+ * Revert a single applied fix in state, restoring its original span in `text`
+ * and shifting subsequent error/fix/rewrite offsets. Does not re-render or persist.
  */
-function undoFix(fixIndex) {
+function revertSingleAppliedFixInState(fixIndex, text) {
   const fix = AppState.appliedFixes[fixIndex];
-  if (!fix) return;
-
-  const text = DOM.textarea.value;
-  if (text.substring(fix.start, fix.end) !== fix.suggestion) {
-    showToast('Could not undo fix — text has changed.', 'error');
-    return;
+  if (!fix || text.substring(fix.start, fix.end) !== fix.suggestion) {
+    return { ok: false, text, restoredError: null };
   }
 
-  const before = text.substring(0, fix.start);
-  const after  = text.substring(fix.end);
-
-  DOM.textarea.value = before + fix.original + after;
-
+  const nextText = text.substring(0, fix.start) + fix.original + text.substring(fix.end);
   const lengthDiff = fix.original.length - (fix.end - fix.start);
 
   // Adjust positions of remaining errors
@@ -5315,40 +5390,103 @@ function undoFix(fixIndex) {
     }
   });
 
-  // Keep cached rewrite spans and rewriteOriginalText synchronized with DOM.textarea.value
-  syncRewriteStateAfterEdit(fix.start, fix.end, lengthDiff, DOM.textarea.value);
+  // Keep cached rewrite spans and rewriteOriginalText synchronized with the updated text
+  syncRewriteStateAfterEdit(fix.start, fix.end, lengthDiff, nextText);
 
-  // Restore the error object
   const restoredError = {
-    ...fix.originalError,
+    ...(fix.originalError || {
+      type: 'grammar',
+      original: fix.original,
+      suggestion: fix.suggestion,
+      explanation: ''
+    }),
     start: fix.start,
     end: fix.start + fix.original.length
   };
-  AppState.lastRestoredError = restoredError;
   AppState.errors.push(restoredError);
+  AppState.appliedFixes.splice(fixIndex, 1);
+
+  return { ok: true, text: nextText, restoredError };
+}
+
+/**
+ * Undo an applied fix, restoring the original text and error state.
+ */
+function undoFix(fixIndex) {
+  const fix = AppState.appliedFixes[fixIndex];
+  if (!fix) return;
+
+  const result = revertSingleAppliedFixInState(fixIndex, DOM.textarea.value);
+  if (!result.ok) {
+    showToast('Could not undo fix — text has changed.', 'error');
+    return;
+  }
+
+  DOM.textarea.value = result.text;
+  AppState.lastRestoredError = result.restoredError;
 
   // Sort errors by start offset to restore original position in the sidebar
   AppState.errors.sort((a, b) => a.start - b.start);
 
-  // Remove this fix from appliedFixes
-  AppState.appliedFixes.splice(fixIndex, 1);
-
   // Re-render
   renderHighlights(DOM.textarea.value, AppState.errors, AppState.appliedFixes);
-  
+
   if (AppState.inRewriteMode) {
-    const errIndex = AppState.errors.findIndex(
-      e => e.start === restoredError.start && e.original === restoredError.original
-    );
-    renderSingleCorrectionCard(restoredError, errIndex);
+    const errIndex = AppState.errors.indexOf(result.restoredError);
+    renderSingleCorrectionCard(result.restoredError, errIndex);
   } else {
     renderCorrections(AppState.errors, AppState.overallScore, AppState.summary);
   }
-  
+
   updateCounts();
 
   saveActiveSession();
   autoSaveEntry();
+}
+
+/**
+ * Revert all applied fixes at once, restoring original text and evaluation cards.
+ */
+function undoAllFixes() {
+  if (!AppState.appliedFixes || AppState.appliedFixes.length === 0) return;
+
+  cancelPendingFixAnimations();
+
+  let text = DOM.textarea.value;
+  let revertedCount = 0;
+  let skippedCount = 0;
+
+  // Undo in reverse application order so each offset shift exactly inverts applyFix
+  for (let i = AppState.appliedFixes.length - 1; i >= 0; i--) {
+    const result = revertSingleAppliedFixInState(i, text);
+    if (result.ok) {
+      text = result.text;
+      revertedCount++;
+    } else {
+      skippedCount++;
+    }
+  }
+
+  if (revertedCount > 0) {
+    DOM.textarea.value = text;
+  }
+
+  AppState.lastRestoredError = null;
+  AppState.errors.sort((a, b) => a.start - b.start);
+
+  renderHighlights(DOM.textarea.value, AppState.errors, AppState.appliedFixes);
+  renderCorrections(AppState.errors, AppState.overallScore, AppState.summary, revertedCount > 0);
+  updateCounts();
+  saveActiveSession();
+  autoSaveEntry();
+
+  if (revertedCount > 0 && skippedCount === 0) {
+    showToast(`Reverted ${revertedCount} fix${revertedCount !== 1 ? 'es' : ''}.`, 'info');
+  } else if (revertedCount > 0 && skippedCount > 0) {
+    showToast(`Reverted ${revertedCount} fix${revertedCount !== 1 ? 'es' : ''} (${skippedCount} skipped — text changed).`, 'info');
+  } else {
+    showToast('Could not revert fixes — text has changed.', 'error');
+  }
 }
 
 /* --------------------------------------------------------------------------
@@ -5744,6 +5882,7 @@ function restoreActiveSession(sessionData) {
     AppState.currentEntryId = session.currentEntryId ?? null;
     AppState.errors = session.errors || [];
     AppState.appliedFixes = session.appliedFixes || [];
+    ensureIssueNumbers(AppState.errors, AppState.appliedFixes);
     AppState.overallScore = session.overallScore ?? null;
     AppState.summary = session.summary || '';
     AppState.correctionsSidebarOpen = session.correctionsSidebarOpen || false;
@@ -6192,8 +6331,14 @@ function setupEventListeners() {
     }
   });
 
-  // --- Delegated click: Apply Fix / Dismiss in correction cards (or scroll to Recall mistake) ---
+  // --- Delegated click: Apply Fix / Dismiss / Revert All in correction cards (or scroll to Recall mistake) ---
   DOM.correctionsList?.addEventListener('click', (e) => {
+    const revertAllBtn = e.target.closest('[data-action="revert-all"]');
+    if (revertAllBtn) {
+      undoAllFixes();
+      return;
+    }
+
     const recallCard = e.target.closest('.recall-mistake-card[data-recall-sentence]');
     if (recallCard && AppState.inRewriteMode && AppState.inRecallMode) {
       const idx = parseInt(recallCard.getAttribute('data-recall-sentence'), 10);
@@ -6386,6 +6531,12 @@ function setupEventListeners() {
   DOM.highlightLayer?.addEventListener('keydown', (e) => {
     const recallInput = e.target.closest('#recall-input');
     if (!recallInput || !AppState.inRecallMode) return;
+    if (e.key === 'Escape' && !e.isComposing) {
+      e.preventDefault();
+      e.stopPropagation();
+      recallInput.blur();
+      return;
+    }
     if (e.key === 'Enter' && !e.isComposing) {
       e.preventDefault();
       e.stopPropagation();

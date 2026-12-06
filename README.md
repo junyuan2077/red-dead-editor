@@ -8,8 +8,8 @@ Red Dead Editor is a single-page web application (SPA) paired with a FastAPI bac
 
 1. **Evaluate (Assessment & Underlines)**
    - Analyzes your writing for **Grammar**, **Spelling**, **Style**, and **Vocabulary** issues using Google Gemini.
-   - Highlights issues with color-coded underlines and syncs active sidebar cards as you move the caret.
-   - Supports one-click **Apply Fix**, **Apply All**, and **Dismiss** controls with undo support.
+   - Highlights issues with color-coded underlines, syncs active sidebar cards as you move the caret, and numbers each issue card out of the total evaluated issues (`N / total`).
+   - Supports one-click **Apply Fix**, **Apply All**, and **Dismiss** controls with individual undo support, plus a **Revert Fix** / **Revert All** button in the Corrections & Suggestions panel once all issues are resolved to undo all applied fixes at once.
 
 2. **Rewrite (Interleaved Comparison, Shadowing & Memory Recall)**
    - Provides sentence-by-sentence rewrites with explanations of each improvement.

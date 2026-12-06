@@ -1074,6 +1074,45 @@ body::after {
   gap: var(--space-md);
 }
 
+.corrections-all-clear {
+  padding: 24px 16px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.corrections-all-clear-text {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  font-style: italic;
+}
+
+.btn-revert-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-family: 'RedDeadText', 'Georgia', serif;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--gold-light);
+  background: rgba(199, 164, 74, 0.12);
+  border: 1px solid rgba(199, 164, 74, 0.45);
+  border-radius: var(--radius-sm);
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.btn-revert-all:hover {
+  color: var(--ink);
+  background: var(--gold);
+  border-color: var(--gold-light);
+  box-shadow: 0 0 12px rgba(199, 164, 74, 0.25);
+}
+
 .correction-card {
   position: relative;
   background: rgba(var(--bg-deep-rgb), 0.72);
@@ -1124,6 +1163,26 @@ body::after {
     opacity: 1;
     transform: translateX(0);
   }
+}
+
+/* Correction card header & counter */
+.correction-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.correction-card-counter {
+  flex-shrink: 0;
+  font-family: 'RedDeadText', 'Georgia', serif;
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  color: var(--text-muted);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 /* Error type badge */

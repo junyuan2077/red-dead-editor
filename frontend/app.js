@@ -477,8 +477,13 @@ const RECALL_CONTRACTIONS = {
   "she's": [["she", "is"], ["she", "has"]],
   "that's": [["that", "is"], ["that", "has"]],
   "there's": [["there", "is"], ["there", "has"]],
+  "here's": [["here", "is"]],
   "what's": [["what", "is"], ["what", "has"]],
   "who's": [["who", "is"], ["who", "has"]],
+  "where's": [["where", "is"], ["where", "has"]],
+  "when's": [["when", "is"], ["when", "has"]],
+  "why's": [["why", "is"], ["why", "has"]],
+  "how's": [["how", "is"], ["how", "has"]],
   "let's": [["let", "us"]],
   "don't": [["do", "not"]],
   "doesn't": [["does", "not"]],
@@ -497,22 +502,38 @@ const RECALL_CONTRACTIONS = {
   "couldn't": [["could", "not"]],
   "shouldn't": [["should", "not"]],
   "mustn't": [["must", "not"]],
+  "needn't": [["need", "not"]],
+  "shan't": [["shall", "not"]],
+  "mightn't": [["might", "not"]],
   "i've": [["i", "have"]],
   "you've": [["you", "have"]],
   "we've": [["we", "have"]],
   "they've": [["they", "have"]],
+  "who've": [["who", "have"]],
+  "would've": [["would", "have"]],
+  "could've": [["could", "have"]],
+  "should've": [["should", "have"]],
+  "might've": [["might", "have"]],
+  "must've": [["must", "have"]],
   "i'll": [["i", "will"]],
   "you'll": [["you", "will"]],
   "we'll": [["we", "will"]],
   "they'll": [["they", "will"]],
   "he'll": [["he", "will"]],
   "she'll": [["she", "will"]],
+  "it'll": [["it", "will"]],
+  "that'll": [["that", "will"]],
+  "who'll": [["who", "will"]],
+  "there'll": [["there", "will"]],
   "i'd": [["i", "would"], ["i", "had"]],
   "you'd": [["you", "would"], ["you", "had"]],
   "we'd": [["we", "would"], ["we", "had"]],
   "they'd": [["they", "would"], ["they", "had"]],
   "he'd": [["he", "would"], ["he", "had"]],
   "she'd": [["she", "would"], ["she", "had"]],
+  "it'd": [["it", "would"], ["it", "had"]],
+  "that'd": [["that", "would"], ["that", "had"]],
+  "who'd": [["who", "would"], ["who", "had"]],
 };
 
 let _recallEmptyEnterArmed = false;
@@ -664,64 +685,35 @@ function isContractionExpansionPair(contractionNorm, partsNorms) {
   );
 }
 
-function coalesceContractionOps(ops) {
-  const out = [];
-  let i = 0;
-  while (i < ops.length) {
-    const a = ops[i];
-    const b = ops[i + 1];
-    if (a && b) {
-      // User typed 2 expanded words ("It is") for 1 target contraction ("It's")
-      if (a.type === 'sub' && b.type === 'extra' && isContractionExpansionPair(a.expectedNorm, [a.userNorm, b.userNorm])) {
-        out.push({
-          type: 'sub',
-          user: `${a.userClean} ${b.userClean}`,
-          expected: a.expected,
-          userNorm: `${a.userNorm} ${b.userNorm}`,
-          expectedNorm: a.expectedNorm,
-        });
-        i += 2;
-        continue;
-      }
-      if (a.type === 'extra' && b.type === 'sub' && isContractionExpansionPair(b.expectedNorm, [a.userNorm, b.userNorm])) {
-        out.push({
-          type: 'sub',
-          user: `${a.userClean} ${b.userClean}`,
-          expected: b.expected,
-          userNorm: `${a.userNorm} ${b.userNorm}`,
-          expectedNorm: b.expectedNorm,
-        });
-        i += 2;
-        continue;
-      }
-      // User typed 1 contraction ("It's") for 2 expanded target words ("It is")
-      if (a.type === 'sub' && b.type === 'missing' && isContractionExpansionPair(a.userNorm, [a.expectedNorm, b.expectedNorm])) {
-        out.push({
-          type: 'sub',
-          user: a.userClean,
-          expected: `${a.expected} ${b.expected}`,
-          userNorm: a.userNorm,
-          expectedNorm: `${a.expectedNorm} ${b.expectedNorm}`,
-        });
-        i += 2;
-        continue;
-      }
-      if (a.type === 'missing' && b.type === 'sub' && isContractionExpansionPair(b.userNorm, [a.expectedNorm, b.expectedNorm])) {
-        out.push({
-          type: 'sub',
-          user: b.userClean,
-          expected: `${a.expected} ${b.expected}`,
-          userNorm: b.userNorm,
-          expectedNorm: `${a.expectedNorm} ${b.expectedNorm}`,
-        });
-        i += 2;
-        continue;
-      }
+function areSingleTokenContractionEquiv(aNorm, bNorm) {
+  return isContractionExpansionPair(aNorm, [bNorm]) || isContractionExpansionPair(bNorm, [aNorm]);
+}
+
+function expandRecallPairTokens(firstNorm, secondNorm) {
+  const firstOpts = RECALL_CONTRACTIONS[firstNorm] || [[firstNorm]];
+  const secondOpts = RECALL_CONTRACTIONS[secondNorm] || [[secondNorm]];
+  const expanded = [];
+  for (const a of firstOpts) {
+    for (const b of secondOpts) {
+      expanded.push([...a, ...b].join(' '));
     }
-    out.push(a);
-    i++;
   }
-  return out;
+  return expanded;
+}
+
+function areContractionPairEquiv(uPairNorms, tPairNorms) {
+  // Fast guard: only check 2-to-2 alternate contractions (e.g. "they're not" <-> "they aren't")
+  if (
+    !RECALL_CONTRACTIONS[uPairNorms[0]] &&
+    !RECALL_CONTRACTIONS[uPairNorms[1]] &&
+    !RECALL_CONTRACTIONS[tPairNorms[0]] &&
+    !RECALL_CONTRACTIONS[tPairNorms[1]]
+  ) {
+    return false;
+  }
+  const uExpanded = expandRecallPairTokens(uPairNorms[0], uPairNorms[1]);
+  const tExpanded = new Set(expandRecallPairTokens(tPairNorms[0], tPairNorms[1]));
+  return uExpanded.some((seq) => tExpanded.has(seq));
 }
 
 /**
@@ -752,7 +744,11 @@ function gradeRecallAttempt(userText, targetSentence) {
   const n = tList.length;
 
   // DP table: dp[i][j] = min cost to align uList[0..i-1] with tList[0..j-1]
-  // parent[i][j]: 1 = match/sub (diag), 2 = missing target word (left), 3 = extra user word (up)
+  // parent[i][j]:
+  //   1 = 1-to-1 match/sub (diag), 2 = missing target word (left), 3 = extra user word (up)
+  //   4 = 2 user words expand 1 target contraction (e.g. "they are" == "they're")
+  //   5 = 1 user contraction matches 2 target words (e.g. "they're" == "they are")
+  //   6 = 2-to-2 alternate contraction pair (e.g. "they're not" == "they aren't")
   const dp = Array.from({ length: m + 1 }, () => new Float64Array(n + 1));
   const parent = Array.from({ length: m + 1 }, () => new Uint8Array(n + 1));
 
@@ -769,8 +765,12 @@ function gradeRecallAttempt(userText, targetSentence) {
     const uTok = uList[i - 1];
     for (let j = 1; j <= n; j++) {
       const tTok = tList[j - 1];
+      const isDirectMatch = (
+        uTok.norm === tTok.norm ||
+        areSingleTokenContractionEquiv(uTok.norm, tTok.norm)
+      );
       let diagCost;
-      if (uTok.norm === tTok.norm) {
+      if (isDirectMatch) {
         diagCost = dp[i - 1][j - 1];
       } else {
         const sim = charEditSimilarity(uTok.norm, tTok.norm);
@@ -780,20 +780,50 @@ function gradeRecallAttempt(userText, targetSentence) {
       const extraCost = dp[i - 1][j] + 1.0;
 
       // Tie-break preference: diag (match/sub) -> missing -> extra
-      if (diagCost <= missCost + 1e-9 && diagCost <= extraCost + 1e-9) {
-        dp[i][j] = diagCost;
-        parent[i][j] = 1;
-      } else if (missCost <= extraCost + 1e-9) {
-        dp[i][j] = missCost;
-        parent[i][j] = 2;
-      } else {
-        dp[i][j] = extraCost;
-        parent[i][j] = 3;
+      let bestCost = diagCost;
+      let bestStep = 1;
+      if (missCost + 1e-9 < bestCost) {
+        bestCost = missCost;
+        bestStep = 2;
       }
+      if (extraCost + 1e-9 < bestCost) {
+        bestCost = extraCost;
+        bestStep = 3;
+      }
+
+      // Accept equivalent contraction/expansion pairs at zero cost
+      if (i >= 2 && isContractionExpansionPair(tTok.norm, [uList[i - 2].norm, uTok.norm])) {
+        const expandCost = dp[i - 2][j - 1];
+        if (expandCost + 1e-9 < bestCost) {
+          bestCost = expandCost;
+          bestStep = 4;
+        }
+      }
+      if (j >= 2 && isContractionExpansionPair(uTok.norm, [tList[j - 2].norm, tTok.norm])) {
+        const contractCost = dp[i - 1][j - 2];
+        if (contractCost + 1e-9 < bestCost) {
+          bestCost = contractCost;
+          bestStep = 5;
+        }
+      }
+      if (
+        i >= 2 &&
+        j >= 2 &&
+        areContractionPairEquiv([uList[i - 2].norm, uTok.norm], [tList[j - 2].norm, tTok.norm])
+      ) {
+        const pairCost = dp[i - 2][j - 2];
+        if (pairCost + 1e-9 < bestCost) {
+          bestCost = pairCost;
+          bestStep = 6;
+        }
+      }
+
+      dp[i][j] = bestCost;
+      parent[i][j] = bestStep;
     }
   }
 
-  const rawOps = [];
+  const ops = [];
   let ci = m;
   let cj = n;
   while (ci > 0 || cj > 0) {
@@ -801,17 +831,18 @@ function gradeRecallAttempt(userText, targetSentence) {
     if (step === 1) {
       const uTok = uList[ci - 1];
       const tTok = tList[cj - 1];
-      if (uTok.norm === tTok.norm) {
-        rawOps.push({
+      if (uTok.norm === tTok.norm || areSingleTokenContractionEquiv(uTok.norm, tTok.norm)) {
+        ops.push({
           type: 'ok',
           user: uTok.raw,
           userClean: uTok.clean,
           userNorm: uTok.norm,
           expected: tTok.clean,
           expectedNorm: tTok.norm,
+          targetSpan: 1,
         });
       } else {
-        rawOps.push({
+        ops.push({
           type: 'sub',
           user: uTok.clean,
           userClean: uTok.clean,
@@ -822,9 +853,55 @@ function gradeRecallAttempt(userText, targetSentence) {
       }
       ci--;
       cj--;
+    } else if (step === 4) {
+      const uPrev = uList[ci - 2];
+      const uCurr = uList[ci - 1];
+      const tTok = tList[cj - 1];
+      ops.push({
+        type: 'ok',
+        user: `${uPrev.raw} ${uCurr.raw}`,
+        userClean: `${uPrev.clean} ${uCurr.clean}`,
+        userNorm: `${uPrev.norm} ${uCurr.norm}`,
+        expected: tTok.clean,
+        expectedNorm: tTok.norm,
+        targetSpan: 1,
+      });
+      ci -= 2;
+      cj -= 1;
+    } else if (step === 5) {
+      const uTok = uList[ci - 1];
+      const tPrev = tList[cj - 2];
+      const tCurr = tList[cj - 1];
+      ops.push({
+        type: 'ok',
+        user: uTok.raw,
+        userClean: uTok.clean,
+        userNorm: uTok.norm,
+        expected: `${tPrev.clean} ${tCurr.clean}`,
+        expectedNorm: `${tPrev.norm} ${tCurr.norm}`,
+        targetSpan: 2,
+      });
+      ci -= 1;
+      cj -= 2;
+    } else if (step === 6) {
+      const uPrev = uList[ci - 2];
+      const uCurr = uList[ci - 1];
+      const tPrev = tList[cj - 2];
+      const tCurr = tList[cj - 1];
+      ops.push({
+        type: 'ok',
+        user: `${uPrev.raw} ${uCurr.raw}`,
+        userClean: `${uPrev.clean} ${uCurr.clean}`,
+        userNorm: `${uPrev.norm} ${uCurr.norm}`,
+        expected: `${tPrev.clean} ${tCurr.clean}`,
+        expectedNorm: `${tPrev.norm} ${tCurr.norm}`,
+        targetSpan: 2,
+      });
+      ci -= 2;
+      cj -= 2;
     } else if (step === 2) {
       const tTok = tList[cj - 1];
-      rawOps.push({
+      ops.push({
         type: 'missing',
         expected: tTok.clean,
         expectedNorm: tTok.norm,
@@ -832,7 +909,7 @@ function gradeRecallAttempt(userText, targetSentence) {
       cj--;
     } else {
       const uTok = uList[ci - 1];
-      rawOps.push({
+      ops.push({
         type: 'extra',
         user: uTok.clean,
         userClean: uTok.clean,
@@ -841,16 +918,15 @@ function gradeRecallAttempt(userText, targetSentence) {
       ci--;
     }
   }
-  rawOps.reverse();
+  ops.reverse();
 
   let okCount = 0;
   let extraCount = 0;
-  for (const op of rawOps) {
-    if (op.type === 'ok') okCount++;
+  for (const op of ops) {
+    if (op.type === 'ok') okCount += (op.targetSpan || 1);
     else if (op.type === 'extra') extraCount++;
   }
 
-  const ops = coalesceContractionOps(rawOps);
   const mistakes = [];
   for (const op of ops) {
     if (op.type === 'sub') {

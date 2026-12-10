@@ -2000,6 +2000,8 @@ let currentAudio = null;
 let currentAudioElement = null;
 let _waveformAudioCtx = null;
 const _pendingRecordingUploads = new Map();
+let pendingRewriteStepTimer = null;
+let pendingRewriteStepLoad = null;
 
 const waveformState = {
   sentenceIndex:     null,
@@ -3280,6 +3282,7 @@ function cancelActiveRecording({ restoreUI = true } = {}) {
 }
 
 function stopCurrentAudio() {
+  clearPendingRewriteStepLoad();
   waveformState.requestId++;
   cancelActiveRecording({ restoreUI: false });
   stopWaveformRAF();
@@ -4089,17 +4092,38 @@ if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
   }
 }
 
+function clearPendingRewriteStepLoad() {
+  if (pendingRewriteStepTimer !== null) {
+    clearTimeout(pendingRewriteStepTimer);
+    pendingRewriteStepTimer = null;
+  }
+  pendingRewriteStepLoad = null;
+}
+
+function flushPendingRewriteStepLoad() {
+  if (!pendingRewriteStepLoad) {
+    clearPendingRewriteStepLoad();
+    return;
+  }
+  const { sentenceIdx, text, element } = pendingRewriteStepLoad;
+  clearPendingRewriteStepLoad();
+  if (!AppState.authenticated || !AppState.inRewriteMode || AppState.inRecallMode) return;
+  if (waveformState.sentenceIndex !== sentenceIdx || !element || !element.isConnected) return;
+  playTTS(text, element, sentenceIdx, { autoPlay: false, forceReload: true });
+}
+
 /**
- * Play synthesized voice audio for the given text and manage its per-sentence waveform.
- * @param {string} text - The text to synthesize and play
- * @param {HTMLElement} element - The .interleaved-rewritten element clicked
- * @param {number|null} sentenceIdx - The index of the rewritten sentence block
+ * Step to the previous (-1) or next (+1) rewritten sentence, wrapping around at the ends.
+ * @param {number} delta - Direction and step count (-1 for previous, +1 for next)
+ * @param {{ isRepeat?: boolean }} [options] - Optional step behavior flags
  */
-function stepRewriteSentence(delta) {
+function stepRewriteSentence(delta, options = {}) {
   if (!AppState.inRewriteMode || AppState.inRecallMode) return;
   const sentences = Array.isArray(AppState.rewriteSentences) ? AppState.rewriteSentences : [];
   const total = sentences.length;
   if (total === 0) return;
+
+  const isRepeat = options.isRepeat === true;
 
   let targetIdx;
   if (waveformState.sentenceIndex !== null && waveformState.sentenceIndex !== undefined) {
@@ -4110,7 +4134,7 @@ function stepRewriteSentence(delta) {
     targetIdx = delta > 0 ? 0 : total - 1;
   }
 
-  targetIdx = Math.max(0, Math.min(total - 1, targetIdx));
+  targetIdx = ((targetIdx % total) + total) % total;
   if (waveformState.sentenceIndex === targetIdx) return;
 
   const blockEl = DOM.highlightLayer?.querySelector(`.interleaved-block[data-index="${targetIdx}"]`);
@@ -4125,23 +4149,40 @@ function stepRewriteSentence(delta) {
     text = textEl.textContent.trim();
   }
   if (text) {
-    playTTS(text, rewrittenEl, targetIdx, { autoPlay: false });
+    if (isRepeat) {
+      playTTS(text, rewrittenEl, targetIdx, { autoPlay: false, deferLoad: true });
+      pendingRewriteStepLoad = { sentenceIdx: targetIdx, text, element: rewrittenEl };
+      pendingRewriteStepTimer = setTimeout(flushPendingRewriteStepLoad, 140);
+    } else {
+      playTTS(text, rewrittenEl, targetIdx, { autoPlay: false });
+    }
+  } else {
+    stopCurrentAudio();
   }
 
   // Center after playTTS synchronously closes the old waveform and mounts the new one
   requestAnimationFrame(() => {
     const scrollEl = DOM.editorScroll;
-    if (!scrollEl || !blockEl.isConnected) return;
+    if (!scrollEl || !blockEl.isConnected || AppState.activeRewriteIndex !== targetIdx) return;
     const scrollRect = scrollEl.getBoundingClientRect();
     const blockRect = blockEl.getBoundingClientRect();
     const blockCenter = scrollEl.scrollTop + (blockRect.top - scrollRect.top) + (blockRect.height / 2);
     const targetTop = Math.max(0, blockCenter - (scrollEl.clientHeight / 2));
-    scrollEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+    scrollEl.scrollTo({ top: targetTop, behavior: isRepeat ? 'auto' : 'smooth' });
   });
 }
 
+/**
+ * Play synthesized voice audio for the given text and manage its per-sentence waveform.
+ * @param {string} text - The text to synthesize and play
+ * @param {HTMLElement} element - The .interleaved-rewritten element clicked
+ * @param {number|null} sentenceIdx - The index of the rewritten sentence block
+ * @param {{ autoPlay?: boolean, deferLoad?: boolean, forceReload?: boolean }} [options]
+ */
 async function playTTS(text, element, sentenceIdx = null, options = {}) {
   const autoPlay = options.autoPlay !== false;
+  const deferLoad = options.deferLoad === true;
+  const forceReload = options.forceReload === true;
   if (sentenceIdx === null || Number.isNaN(sentenceIdx)) {
     const attrIdx = element?.closest('.interleaved-block')?.getAttribute('data-index');
     if (attrIdx !== null && attrIdx !== undefined) {
@@ -4150,7 +4191,7 @@ async function playTTS(text, element, sentenceIdx = null, options = {}) {
   }
 
   // If this sentence's waveform is already open:
-  if (sentenceIdx !== null && !Number.isNaN(sentenceIdx) && waveformState.sentenceIndex === sentenceIdx) {
+  if (!forceReload && sentenceIdx !== null && !Number.isNaN(sentenceIdx) && waveformState.sentenceIndex === sentenceIdx) {
     if (waveformState.loading) return;
     if (waveformState.isRecording || waveformState.isStartingRecording) {
       cancelActiveRecording({ restoreUI: false });
@@ -4191,6 +4232,10 @@ async function playTTS(text, element, sentenceIdx = null, options = {}) {
   if (sentenceIdx !== null && !Number.isNaN(sentenceIdx)) {
     mountWaveformOnBlock(sentenceIdx, text);
     startWaveformRAF();
+  }
+
+  if (deferLoad) {
+    return;
   }
 
   try {
@@ -6821,8 +6866,7 @@ function setupEventListeners() {
     if (lowerKey === 'p' || lowerKey === 'n') {
       e.preventDefault();
       e.stopPropagation();
-      if (e.repeat) return;
-      stepRewriteSentence(lowerKey === 'n' ? 1 : -1);
+      stepRewriteSentence(lowerKey === 'n' ? 1 : -1, { isRepeat: e.repeat });
       return;
     }
 
@@ -6875,12 +6919,21 @@ function setupEventListeners() {
 
   document.addEventListener('keyup', (e) => {
     if (!AppState.authenticated || !AppState.inRewriteMode || AppState.inRecallMode) return;
-    if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
-    if (!waveformState.isRecording && !waveformState.isStartingRecording && !(currentAudio instanceof Audio)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) {
       return;
     }
+    const lowerKey = e.key ? e.key.toLowerCase() : '';
+    if (lowerKey === 'p' || lowerKey === 'n') {
+      if (pendingRewriteStepLoad) {
+        e.preventDefault();
+        e.stopPropagation();
+        flushPendingRewriteStepLoad();
+      }
+      return;
+    }
+    if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
+    if (!waveformState.isRecording && !waveformState.isStartingRecording && !(currentAudio instanceof Audio)) return;
     if (e.key === ' ' || e.code === 'Space') {
       e.preventDefault();
       e.stopPropagation();

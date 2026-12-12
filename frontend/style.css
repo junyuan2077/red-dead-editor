@@ -123,6 +123,7 @@ body {
   font-size: 16px;
   line-height: 1.6;
   color: var(--text-light);
+  background-color: var(--bg-deep);
   overflow: hidden;           /* Prevent body scroll; layout handles it */
   height: 100vh;
   height: 100dvh;
@@ -173,7 +174,10 @@ a {
 body::before {
   content: '';
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: -2;
   background:
     /* Dark overlay gradient for extra depth - opacity lowered to reveal the background image */
@@ -191,7 +195,10 @@ body::before {
 body::after {
   content: '';
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: -1;
   background: radial-gradient(
     ellipse at center,
@@ -600,7 +607,10 @@ body::after {
 .journal-container::before {
   content: '';
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   border-radius: var(--radius-lg);
   background: radial-gradient(
     ellipse at center,
@@ -762,7 +772,10 @@ body::after {
 /* --- Loading overlay --- */
 .loading-overlay {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 10;
   display: none;  /* Hidden by default */
   flex-direction: column;
@@ -1295,7 +1308,10 @@ body::after {
 .sidebar-backdrop {
   display: none;
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 49;
   background: rgba(0, 0, 0, 0.65);
   opacity: 0;
@@ -1517,7 +1533,10 @@ body::after {
 @media (max-width: 1024px) {
   body {
     position: fixed;
-    inset: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
     overflow: hidden;
   }
 
@@ -2874,7 +2893,10 @@ body.auth-locked .app-layout {
 
 .auth-gate {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 300;
   display: none;
   align-items: center;

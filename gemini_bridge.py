@@ -41,6 +41,9 @@ Each object must have the following fields:
 - "context_before": Exact verbatim text (up to ~30 chars / 1-5 words) immediately preceding "original", or "" if at start.
 - "context_after": Exact verbatim text (up to ~30 chars / 1-5 words) immediately following "original", or "" if at end.
 
+EDGE CASE — CHINESE IN THE ORIGINAL TEXT:
+If any Chinese characters, words, or phrases appear in the input text, it means the user did not know how to express them in English and left them as placeholders. Flag each Chinese span by putting the exact verbatim Chinese fragment in "original" (combining it with adjacent English words/punctuation per Rule 3 if surrounding articles, prepositions, spacing, or phrasing also need adjustment), providing a natural, context-appropriate English translation in "replacement" that fits grammatically into the sentence, setting "type" to "Vocabulary" (unless combined with a more prominent issue), and briefly explaining the suggested English phrasing in "reason".
+
 If there are no errors, return an empty array [].
 """.strip()
 

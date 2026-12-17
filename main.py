@@ -488,7 +488,7 @@ def _tts_response(audio_bytes: bytes, media_type: str, cache_status: str) -> Res
 @app.post("/api/tts")
 def text_to_speech(req: TTSRequest, user: dict = Depends(require_user)) -> Response:
     """Synthesize speech via Gemini TTS with in-memory L1 and persistent SQLite L2 caching."""
-    clean_text = req.text.strip()
+    clean_text = gemini_bridge.normalize_tts_text(req.text)
     if not clean_text:
         raise HTTPException(status_code=400, detail="Text must not be empty.")
 

@@ -475,6 +475,20 @@ def hone_text(text: str) -> dict:
     )
 
 
+_LEADING_TTS_LIST_MARKER_RE = re.compile(
+    r"^(?:\(\d{1,3}\)\s+|\[\d{1,3}\]\s+|\d{1,3}[.)]\s+|\d{1,3}[．、]\s*)"
+)
+
+
+def normalize_tts_text(text: str) -> str:
+    """Strip a leading list marker (e.g. '1. ', '2) ', '(3) ') before TTS synthesis."""
+    trimmed = (text or "").strip()
+    if not trimmed:
+        return ""
+    stripped = _LEADING_TTS_LIST_MARKER_RE.sub("", trimmed, count=1).strip()
+    return stripped or trimmed
+
+
 def is_tts_configured() -> bool:
     return client is not None
 
@@ -504,7 +518,7 @@ def synthesize_speech(text: str) -> tuple[bytes, str]:
     if not client:
         raise RuntimeError("GEMINI_API_KEY not found in environment or client not initialized")
 
-    clean_text = text.strip()
+    clean_text = normalize_tts_text(text)
     if not clean_text:
         raise ValueError("Text must not be empty")
 

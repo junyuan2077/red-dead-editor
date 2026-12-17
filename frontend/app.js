@@ -4172,6 +4172,15 @@ function stepRewriteSentence(delta, options = {}) {
   });
 }
 
+const LEADING_TTS_LIST_MARKER_RE = /^(?:\(\d{1,3}\)\s+|\[\d{1,3}\]\s+|\d{1,3}[.)]\s+|\d{1,3}[．、]\s*)/;
+
+function normalizeTTSText(text) {
+  const trimmed = (text || '').trim();
+  if (!trimmed) return '';
+  const stripped = trimmed.replace(LEADING_TTS_LIST_MARKER_RE, '').trim();
+  return stripped || trimmed;
+}
+
 /**
  * Play synthesized voice audio for the given text and manage its per-sentence waveform.
  * @param {string} text - The text to synthesize and play
@@ -4242,7 +4251,8 @@ async function playTTS(text, element, sentenceIdx = null, options = {}) {
     await audioCache.waitReady();
     if (myRequestId !== waveformState.requestId) return;
 
-    const cacheKey = `${TTS_CACHE_PREFIX}${text}`;
+    const ttsText = normalizeTTSText(text) || text;
+    const cacheKey = `${TTS_CACHE_PREFIX}${ttsText}`;
     let blob;
     if (audioCache.has(cacheKey)) {
       blob = audioCache.get(cacheKey);
@@ -4251,7 +4261,7 @@ async function playTTS(text, element, sentenceIdx = null, options = {}) {
         const res = await apiFetch('/api/tts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text })
+          body: JSON.stringify({ text: ttsText })
         });
 
         if (!res.ok) {
@@ -4270,7 +4280,7 @@ async function playTTS(text, element, sentenceIdx = null, options = {}) {
         if (myRequestId !== waveformState.requestId) return;
         stopCurrentAudio();
         if (autoPlay) {
-          playSpeechSynthesisFallback(text, element);
+          playSpeechSynthesisFallback(ttsText, element);
         }
         return;
       }

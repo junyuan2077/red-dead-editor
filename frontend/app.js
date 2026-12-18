@@ -405,7 +405,7 @@ function renderInterleavedRewrite(text, errors, appliedFixes) {
       <div class="interleaved-block${isActive ? ' active-block' : ''}" data-index="${i}">
         <div class="interleaved-original"><span class="interleaved-original-text">${originalHtml}</span>${counterHtml}</div>
         <div class="interleaved-rewritten" tabindex="0"><span class="interleaved-rewritten-main"><span class="interleaved-rewritten-text">${escapeHTML(item.rewritten)}</span><span class="interleaved-sentence-actions"><button class="btn-tts-play" type="button" aria-label="Listen to rewritten sentence" title="Listen"><svg class="icon-tts-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg><svg class="icon-tts-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button><button class="btn-tts-repeat" type="button" disabled aria-label="Record and repeat sentence" title="Listen first to enable Repeat"><svg class="icon-repeat-idle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg><svg class="icon-repeat-stop" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><svg class="icon-repeat-pause" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button></span></span><span class="tts-time-display" hidden>0:00 / 0:00</span></div>
-        <div class="tts-waveform-panel" hidden><div class="tts-waveform-stage"><canvas class="tts-waveform-canvas" aria-label="Audio waveform"></canvas></div><div class="tts-waveform-controls"><button class="btn-tts-rerecord" type="button" hidden aria-label="Re-record your take" title="Re-record (V)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button><button class="btn-tts-speed" type="button" title="Playback speed" aria-label="Playback speed">1.0x</button></div></div>
+        <div class="tts-waveform-panel" hidden><div class="tts-waveform-stage"><canvas class="tts-waveform-canvas" aria-label="Audio waveform"></canvas></div><div class="tts-waveform-controls"><button class="btn-tts-rerecord" type="button" hidden aria-label="Re-record your take" title="Re-record (V)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg></button><button class="btn-tts-speed" type="button" title="Playback speed (/)" aria-label="Playback speed">1.0x</button></div></div>
       </div>`;
   }
   
@@ -1989,7 +1989,7 @@ const audioCache = new AudioCache();
 const TTS_CACHE_PREFIX = 'gemini_tts_v2:';
 const RECORDING_CACHE_PREFIX = 'user_rec_v1:';
 const WAVEFORM_BIN_COUNT = 320;
-const TTS_SPEED_PRESETS = [1.0, 1.25, 1.5, 0.5, 0.75];
+const TTS_SPEED_PRESETS = [1.0, 0.75];
 const MIN_LOOP_SPAN_S = 0.15;
 const REPEAT_MIN_AUTO_STOP_S = 4.0;
 const REPEAT_AUTO_STOP_RATIO = 1.3;
@@ -3567,6 +3567,7 @@ function cyclePlaybackSpeed() {
   const nextRate = TTS_SPEED_PRESETS[(curIdx + 1) % TTS_SPEED_PRESETS.length];
   waveformState.playbackRate = nextRate;
   if (currentAudio instanceof Audio) {
+    currentAudio.defaultPlaybackRate = nextRate;
     currentAudio.playbackRate = nextRate;
     if ('preservesPitch' in currentAudio) {
       currentAudio.preservesPitch = true;
@@ -6880,7 +6881,17 @@ function setupEventListeners() {
       return;
     }
 
-    if (waveformState.sentenceIndex === null || !waveformState.isReady) return;
+    if (waveformState.sentenceIndex === null) return;
+
+    if (key === '/') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.repeat) return;
+      cyclePlaybackSpeed();
+      return;
+    }
+
+    if (!waveformState.isReady) return;
     if (!waveformState.isRecording && !waveformState.isStartingRecording && !(currentAudio instanceof Audio)) return;
 
     if (key === ' ' || e.code === 'Space') {

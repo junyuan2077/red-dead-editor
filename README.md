@@ -7,8 +7,8 @@ An 1899-Western-themed English writing practice app (vanilla JS SPA + FastAPI + 
 - **Evaluate** — Flags **Grammar**, **Spelling**, **Style**, and **Vocabulary** issues with color-coded underlines, caret-synced numbered cards (`N / total`), **Apply Fix** / **Apply All** / **Dismiss**, individual undo, and bulk **Revert All**.
 - **Rewrite & Recall Mode** — Interleaved sentence-by-sentence rewrites with explanations, inline **Listen** / **Repeat** controls, and double-click to copy. Toggle **Recall Mode** (`R`) to retype sentences from memory (`Enter` to grade, double-`Enter` on an empty line to reveal) with word-level diffing (accepting equivalent contractions/expansions like `they are` ↔ `they're`), sentence undo, and a live accuracy tally.
 - **Hone** — Polishes the full passage into cohesive prose while preserving paragraph order, paired with sidebar upgrade notes.
-- **TTS & Shadowing** — Narrates rewritten sentences via Gemini TTS with an inline waveform scrubber, speed control (`0.5x`–`1.5x`), and A-B looping. Record and compare your own take layered over the original waveform (auto-trimmed 16 kHz WAV synced per user), backed by 3-tier TTS caching (IndexedDB, in-memory LRU, and SQLite).
-  - **Shortcuts:** `P`/`N` prev/next sentence · `Space` play/pause or stop recording · `0` replay · `V` record/re-record · `A`/`B` loop bounds · `X` clear loop · `R` Recall mode.
+- **TTS & Shadowing** — Narrates rewritten sentences via Gemini TTS (automatically skipping leading list numbers like `1.`, `2.`) with an inline waveform scrubber, speed toggle (`0.75x` / `1.0x`), and A-B looping. Record and compare your own take layered over the original waveform (auto-trimmed 16 kHz WAV synced per user), backed by 3-tier TTS caching (IndexedDB, in-memory LRU, and SQLite).
+  - **Shortcuts:** `P`/`N` prev/next sentence · `Space` play/pause or stop recording · `0` replay · `V` record/re-record · `A`/`B` loop bounds · `X` clear loop · `/` toggle speed · `R` Recall mode.
 - **Accounts & Sync** — Invite-only username login with `HttpOnly` session cookies and SQLite persistence across devices, managed via `manage_users.py`.
 
 ## Stack
